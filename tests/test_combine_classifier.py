@@ -778,14 +778,49 @@ def test_split_loci_default_is_cds_and_none_switches_it_off(fusion):
         else:
             assert len(kept) == 3 and s["split_loci"] == "cds" and "split_loci=cds" in err
     assert outs["default"] == outs["bare"] == outs["cds"] != outs["none"]
-    # the tier rules: no split, and the default does not need the classifier
-    _, _, err = combine(fusion, "rules")
-    assert "split_loci" not in err and "primary_split" not in err
 
 
-def test_split_loci_needs_the_classifier(fusion):
-    r = combine(fusion, "rules", "--split-loci", check=False)
-    assert r.returncode != 0 and "--split-loci needs --classifier" in r.stderr
+def test_split_loci_with_the_tier_rules(fusion):
+    # without the split, D (Tiberius + Vipsania) is kept as an "isoform" of A, a gene it shares no CDS with;
+    # with the split (the default, no classifier needed) it is a gene of its own; the single-exon Tiberius-only
+    # C is below the locus rules as a locus of its own (it was a rejected isoform before)
+    rows, kept, err = combine(fusion, "none", "--split-loci", "none", "--settings", str(fusion / "none.tsv"))
+    assert kept == {"g1.t1", "g1.t2"} and rows["tD"]["reason"] == "isoform_tier"
+    s = read_settings(fusion / "none.tsv")
+    assert s["selection"] == "tier_rules" and "split_loci" not in s and "primary_split" not in err
+    for name, opts in (("default", ()), ("cds", ("--split-loci", "cds"))):
+        rows, kept, err = combine(fusion, name, *opts, "--settings", str(fusion / f"{name}.tsv"))
+        assert kept == {"g1.t1", "g2.t1"}
+        assert {k: (rows[k]["reason"], rows[k]["output_id"]) for k in ("tA", "tC", "tD", "vF")} == {
+            "tA": ("primary", "g1.t1"), "tC": ("locus_below_min", ""), "tD": ("primary_split", "g2.t1"),
+            "vF": ("isoform_rejected", "")}
+        s = read_settings(fusion / f"{name}.tsv")
+        assert (s["selection"], s["split_loci"], s["split_genes"]) == ("tier_rules", "cds", "1")
+        assert "split_loci=cds" in err and "primary_split: 1" in err
+    assert (fusion / "default.gtf").read_text() == (fusion / "cds.gtf").read_text()
+    # ranks run over the whole cluster, one per candidate
+    assert sorted(int(rows[k]["rank_in_cluster"]) for k in ("tA", "tC", "tD", "vF")) == [1, 2, 3, 4]
+
+
+def test_split_decide_keeps_isoforms_overlapping_only_a_kept_isoform():
+    # decide() stub: the first member is primary, the others kept isoforms; 2 overlaps only isoform 1
+    calls = []
+
+    def fake_decide(members, **_):
+        calls.append([s["_ix"] for s in members])
+        for r, s in enumerate(members):
+            s["rank"], s["keep"], s["why"] = r + 1, True, "primary" if r == 0 else "isoform_tier"
+
+    S = [_seg(0, 100, 300), _seg(1, 200, 700), _seg(2, 600, 900), _seg(3, 1000, 1200)]
+    orig = cg.decide
+    cg.decide = fake_decide
+    try:
+        cg.split_decide(S[:], cg.spans_overlap)
+    finally:
+        cg.decide = orig
+    assert calls == [[0, 1, 2, 3], [3]]
+    assert [(s["why"], s["sub"], s["rank"]) for s in S] == [("primary", 0, 1), ("isoform_tier", 0, 2),
+                                                           ("isoform_tier", 0, 3), ("primary_split", 1, 4)]
 
 
 def test_split_loci_none_reproduces_the_default_on_input_without_split_clusters(synth):

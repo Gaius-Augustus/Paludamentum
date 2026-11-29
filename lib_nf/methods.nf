@@ -395,14 +395,12 @@ def methodsHighConfidence(Map ctx, Map run) {
                  "; a locus below the threshold was kept all the same if one of its models had at least two CDS exons, " +
                  "a best DIAMOND hit covering at least ${run.clfRescueCov} of the model and of the protein, and protein " +
                  "hints for at least ${run.clfRescueIntrons} of its introns (the most probable such model)" : '') +
-             (run.clfSplitLoci != null ?
-                 "; models of a locus that " + (run.clfSplitLoci == 'cds' ? 'shared no CDS base' : 'did not overlap') +
-                 " with a selected gene were selected again in the same way as a gene of their own" : '') +
+             splitText(run) +
              (insect ? '; single-exon Tiberius-only models without an identical miniprot model were never selected ' +
                        '(insect run, `--drop-lone-single-exon tiberius`)' : '') + '. ' :
              'tiered each unique structure from its supporting tool set, adjusted the tier with ' +
              (rnaEvidence ? 'RNA, protein' : 'protein') + ' and DIAMOND features, and kept each locus whose best ' +
-             "model reached a tier of ${numText(run.minLocus)}${dropFlag}" +
+             "model reached a tier of ${numText(run.minLocus)}${dropFlag}" + splitText(run) +
              (insect ? '; single-exon Tiberius-only models were demoted on insect runs. ' : '. ')) +
          'The result is the final annotation (no separate merge with the *ab initio* predictions is needed, ' +
          'because they already enter the integration).'
@@ -420,11 +418,19 @@ def methodsAbInitioCombined(Map ctx, Map run) {
                'selected with its gradient-boosted tree classifier for runs without evidence, which predicts from the ' +
                'tool agreement, the structure and the locus context of a model the probability that its CDS is correct: ' +
                "the most probable model of a locus was kept if its probability reached ${run.clfTLocus}, and further " +
-               "models of the locus if theirs reached ${run.clfTIso}" +
+               "models of the locus if theirs reached ${run.clfTIso}" + splitText(run) +
                (insect ? '; single-exon Tiberius-only models were never selected (insect run, ' +
                          '`--drop-lone-single-exon tiberius`)' : '') + '.' :
                'tiered from their supporting tool set; each locus whose best model reached a tier of ' +
-               "${numText(run.minLocus)}${flag} was kept.")
+               "${numText(run.minLocus)}${flag} was kept" + splitText(run) + '.')
+}
+
+// The locus split (combine.split_loci, run.clfSplitLoci 'cds' / 'span' / null) as a clause of the selection
+// sentence, for the classifier and the tier rules alike.
+def splitText(Map run) {
+    return run.clfSplitLoci != null ?
+        '; models of a locus that ' + (run.clfSplitLoci == 'cds' ? 'shared no CDS base' : 'did not overlap') +
+        ' with a selected gene were selected again in the same way as a gene of their own' : ''
 }
 
 

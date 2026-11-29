@@ -74,7 +74,7 @@ process COMBINE_GENESETS {
     val  clf_opts
     // --fragmented-l50 N --t-locus-fragmented T (fragmented-assembly threshold) and
     // --rescue-protein-cov C --rescue-protein-introns F (protein rescue), each only where it applies, and
-    // --split-loci cds|span|none (locus split; 'none' where it does not apply: the script splits by default)
+    // --split-loci cds|span|none (locus split, every mode; 'none' when combine.split_loci is null: the script splits by default)
     val  frag_opts
 
   output:

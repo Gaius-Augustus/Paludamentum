@@ -87,6 +87,9 @@ def check_stub_run(tmp_path: Path) -> str:
     return methods
 
 
+SPLIT = "shared no CDS base with a selected gene were selected again"
+
+
 def test_stub_run_combined_rnaseq(tmp_path: Path) -> None:
     """Evidence mode: both gene finders, both ORF callers, combine_genesets."""
     params = {"tiberius": BOTH_FINDERS["tiberius"], "vipsania": BOTH_FINDERS["vipsania"], **EVIDENCE["rnaseq"]}
@@ -168,6 +171,7 @@ def test_stub_run_combined_rules_and_thresholds(tmp_path: Path) -> None:
     methods = check_stub_run(tmp_path)
     assert "reached a tier of 4" in methods
     assert "classifier" not in methods
+    assert SPLIT in methods                         # the locus split applies to the tier rules as well
     other = tmp_path / "t"
     other.mkdir()
     proc, _ = run_pipeline(other, {**base, "combine": {"t_locus": 0.4}})
@@ -184,7 +188,7 @@ def test_stub_run_combined_rules_and_thresholds(tmp_path: Path) -> None:
     methods = check_stub_run(third)
     assert "if its probability reached 0.25" in methods and "kept all the same" not in methods
     # the locus split is on by default ('cds'); 'span' and null change the text
-    assert "shared no CDS base with a selected gene were selected again" in methods
+    assert SPLIT in methods
     for name, value, text in (("s", "span", "did not overlap with a selected gene"), ("n", None, None)):
         d = tmp_path / name
         d.mkdir()
@@ -207,6 +211,7 @@ def test_stub_run_rnaseq_without_tiberius(tmp_path: Path) -> None:
     assert "Genes were predicted *ab initio* with Vipsania" in methods
     assert "The three gene sets (Vipsania, revised TD2, Drusilla) were integrated" in methods
     assert "gradient-boosted tree classifier for runs without Tiberius" in methods
+    assert SPLIT in methods
     assert "RNA and protein features" in methods
     # thresholds of the model, which also apply to clades outside the HC table (Nematoda)
     assert "if its probability reached 0.225" in methods
@@ -262,6 +267,7 @@ def test_stub_run_proteins_combined(tmp_path: Path) -> None:
     assert "fragmented assembly" not in methods     # only the classifier with Tiberius and transcript evidence
     assert "kept all the same" not in methods
     assert "further models of the locus if theirs reached 0.3" in methods
+    assert SPLIT in methods                         # every mode, not only the classifier with Tiberius
     assert "outside the training clades" not in methods
     assert "reduced to the proteins of 13 species" in methods
     assert "the genus and species in front of the identifiers of reference proteomes" in methods
@@ -292,6 +298,7 @@ def test_stub_run_proteins_tier_rules(tmp_path: Path) -> None:
     methods = check_stub_run(tmp_path)
     assert "reached a tier of 4" in methods and "classifier" not in methods
     assert "adjusted the tier with protein and DIAMOND features" in methods
+    assert SPLIT in methods
 
 
 def test_stub_run_abinitio_both_models(tmp_path: Path) -> None:
@@ -306,6 +313,7 @@ def test_stub_run_abinitio_both_models(tmp_path: Path) -> None:
     assert "integrated by `combine_genesets.py` without extrinsic evidence" in methods
     assert "gradient-boosted tree classifier for runs without evidence" in methods
     assert "if its probability reached 0.3, and further models of the locus if theirs reached 0.25" in methods
+    assert SPLIT in methods
     for phrase in ("miniprot", "DIAMOND", "StringTie", "TD2", "Drusilla", "hints", "UTR"):
         assert phrase not in methods, phrase
     citations = (tmp_path / "out" / "citations.md").read_text()

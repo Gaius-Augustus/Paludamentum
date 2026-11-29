@@ -219,8 +219,9 @@ were let in. An intron share of 0.75 kept less of the BUSCO gain (+0.7).
 ## Locus split
 
 Loci are clusters of candidates whose CDS spans overlap on the same strand,
-and the classifier keeps one gene per cluster: a primary transcript and,
-as its isoforms, further candidates with P >= t_iso. Because the spans chain,
+and the selection keeps one gene per cluster: a primary transcript and,
+as its isoforms, further candidates (classifier: P >= t_iso; tier rules:
+the isoform rules). Because the spans chain,
 one long model (typically a gene finder's fusion of neighbouring genes, or a
 model that spans a gene nested in its intron) joins several genes into one
 cluster. Without the split only one of them was kept, and the others were
@@ -234,10 +235,15 @@ of them (`span`) are selected again in the same way as a gene of their own
 (`reason` = `primary_split`), until no candidate is left. A candidate that
 shares CDS with a kept isoform but not with the primary stays an isoform of
 that gene, as without the split. Candidates of a new gene must reach the locus
-threshold (or qualify for the protein rescue) like any primary.
+threshold (or qualify for the protein rescue) like any primary; with the tier
+rules, they must pass the locus rule (`min_locus`, a model with *ab initio*
+support) and get their isoforms by the isoform rules, as a cluster of their own.
 
-Scope: the same as the protein rescue. `combine.split_loci = null` switches
-it off; `combine_genesets.py` has it off by default (`--split-loci cds|span`).
+Scope: every mode (evidence modes with or without Tiberius, protein-only,
+*ab initio*), with the classifier and with the tier rules (Nov 29 2026; measured
+first in the evidence modes with Tiberius, see below). `combine.split_loci =
+null` switches it off; `combine_genesets.py` splits by default
+(`--split-loci cds|span|none`).
 
 Evidence (Nov 2026; replay of the combine step of 23 benchmark species, the
 reported gene sets otherwise unchanged): `cds` +125 genes, BUSCO +0.2, exon F1
@@ -253,9 +259,10 @@ used: `selection`, `assembly_sequences`, `assembly_length`, `assembly_n50`,
 `t_locus`, `t_locus_source` (`t_locus`, `fragmented_assembly`,
 `model_unknown_clade` or `model`) and `t_iso`, then `rescue_protein_cov` and
 `rescue_protein_introns` (empty when the rescue is off) and `rescued_loci` (the
-number of loci with `primary_protein_rescue`), with the locus split also
+number of loci with `primary_protein_rescue`); with the tier rules `min_locus`
+instead. With the locus split (either selection) the file ends with
 `split_loci` (`cds` / `span`) and `split_genes` (the number of genes with
-`primary_split`); with the tier rules `min_locus` instead.
+`primary_split`).
 
 ## Clade table
 

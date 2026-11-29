@@ -49,14 +49,15 @@ Protein rescue (--rescue-protein-cov C --rescue-protein-introns F): a locus whos
 the locus threshold is kept all the same if one of its candidates has at least two CDS exons, a best DIAMOND
 hit that covers >= C of the candidate and of the protein, and protein hints for >= F of its introns; the
 candidate with the highest P among them becomes the primary transcript (reason primary_protein_rescue).
-Locus split (--split-loci, default cds in classifier mode): a cluster chains overlapping CDS spans, so one long
-model (e.g. a gene finder's fusion of neighbouring genes) can join several genes into one cluster, of which only
-one gene used to be kept (the others rejected or kept as "isoforms" sharing no sequence with it). After a
-cluster's gene is selected, its candidates that overlap no kept transcript of that gene are selected again in
-the same way as a gene of their own (reason primary_split), until none is left. 'cds' counts only shared CDS
-bases as overlap, so that a gene in an intron of another, or a neighbour whose span only touches it, is not
-taken as its isoform; 'span' counts overlapping CDS spans; 'none' keeps one gene per cluster (the selection
-before Nov 2026).
+Locus split (--split-loci, default cds, classifier and tier-rule selection): a cluster chains overlapping CDS
+spans, so one long model (e.g. a gene finder's fusion of neighbouring genes) can join several genes into one
+cluster, of which only one gene used to be kept (the others rejected or kept as "isoforms" sharing no sequence
+with it). After a cluster's gene is selected, its candidates that overlap no kept transcript of that gene are
+selected again in the same way as a gene of their own (reason primary_split), until none is left: with the
+classifier by the locus threshold on P (split_select), with the tier rules by the locus rules of decide()
+(split_decide). 'cds' counts only shared CDS bases as overlap, so that a gene in an intron of another, or a
+neighbour whose span only touches it, is not taken as its isoform; 'span' counts overlapping CDS spans; 'none'
+keeps one gene per cluster (the selection before Nov 2026).
 P estimates an exact match to the reference, so conserved genes whose only model is imperfect, mostly from
 one gene finder with partial RNA-Seq support, fell below the threshold and were missing in BUSCO
 (benchmark, Nov 2026: with C 0.9 and F 0.5 BUSCO completeness +1.1 and exact-match gene F1 -0.3 on average).
@@ -761,6 +762,46 @@ def decide(members, min_locus, iso_min_tier, iso_dt, iso_rna=False, min_mult=2, 
             s['keep'], s['why'] = False, 'isoform_rejected'
 
 
+def split_decide(members, overlap, **cfg):
+    """--split-loci with the tier rules: decide() on the cluster; its primary's gene is the primary, the
+    candidates overlapping it, and those overlapping only a kept isoform of it (as split_select); the candidates
+    that overlap no kept transcript of this gene are decided again as a locus of their own (decide() on them:
+    its locus rule, its primary, its isoform rules), until none is left or the rest is below the locus rules.
+    Sets s['sub'] (gene index within the cluster) on kept structures; primaries of further genes get the reason
+    'primary_split'; ranks run over the whole cluster."""
+    rest, sub, offset = list(members), 0, 0
+    while rest:
+        decide(rest, **cfg)                     # sorts rest, sets rank / keep / why relative to rest[0]
+        prim = rest[0]
+        if not prim['keep']:                    # what is left is below the locus rules (locus_below_min)
+            for s in rest:
+                s['rank'] += offset
+            return
+        gene, kept, nxt = [prim], [prim], []
+        for s in rest[1:]:
+            if overlap(s, prim):
+                gene.append(s)
+                if s['keep']:
+                    kept.append(s)
+        for s in rest[1:]:
+            if overlap(s, prim):
+                continue
+            if any(overlap(s, k) for k in kept):    # overlaps an isoform reaching beyond the primary
+                gene.append(s)
+                if s['keep']:
+                    kept.append(s)
+            else:
+                nxt.append(s)
+        for r, s in enumerate(gene, 1):
+            s['rank'] = offset + r
+            if s['keep']:
+                s['sub'] = sub
+        if sub:
+            prim['why'] = 'primary_split'
+        offset += len(gene)
+        rest, sub = nxt, sub + 1
+
+
 # ----------------------------------------------------------------------------- report
 
 REPORT_COLS = ['cluster', 'contig', 'strand', 'cds_start', 'cds_end', 'n_cds_exons', 'cds_len', 'tools', 'locus_tier',
@@ -1279,10 +1320,10 @@ def main():
                    help='protein rescue: share of the introns of the candidate with protein hints [0.5]')
     g.add_argument('--split-loci', nargs='?', const='cds', choices=sorted(SPLIT_OVERLAP) + ['none'],
                    metavar='cds|span|none',
-                   help='classifier mode: a cluster may yield several genes: candidates that overlap no kept '
-                        "transcript of the selected gene are selected again as a locus of their own; 'cds': no "
-                        "shared CDS base, 'span': no overlap of the CDS spans, 'none': one gene per cluster "
-                        '(see the module docstring) [cds]')
+                   help='a cluster may yield several genes: candidates that overlap no kept transcript of the '
+                        'selected gene are selected again as a locus of their own (classifier or tier rules); '
+                        "'cds': no shared CDS base, 'span': no overlap of the CDS spans, 'none': one gene per "
+                        'cluster (see the module docstring) [cds]')
     g.add_argument('--settings', metavar='TSV',
                    help='write the assembly statistics and the thresholds the selection used (key, value)')
     g.add_argument('--chain-logit-full', type=float, default=CHAIN_LOGIT_FULL, metavar='W',
@@ -1294,12 +1335,10 @@ def main():
 
     clf = None
     clf_drop_se = set()
-    if a.split_loci is None:                       # default: on in classifier mode
-        a.split_loci = 'cds' if a.classifier else None
+    if a.split_loci is None:                       # default: on (classifier and tier rules)
+        a.split_loci = 'cds'
     elif a.split_loci == 'none':
         a.split_loci = None
-    elif not a.classifier:
-        sys.exit('--split-loci needs --classifier')
     if a.classifier:
         if a.tier_table:
             sys.exit('--classifier and --tier-table exclude each other')
@@ -1422,13 +1461,16 @@ def main():
         rescuable = ({s['_ix'] for s in S if protein_rescuable(s, a.rescue_protein_cov, a.rescue_protein_introns)}
                      if a.rescue_protein_cov is not None else set())
         classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable, split=a.split_loci)
+    elif a.split_loci:
+        for members in by_cl.values():
+            split_decide(members, SPLIT_OVERLAP[a.split_loci], **cfg)
 
     def cl_pos(cid):
         m = by_cl[cid]
         return (m[0]['contig'], min(x['segs'][0][0] for x in m))
 
     # genes to write: one per cluster, or with --split-loci one per (cluster, gene index within it)
-    if clf is not None and a.split_loci:
+    if a.split_loci:
         out_genes = defaultdict(list)
         for cid, m in by_cl.items():
             for s in m:
@@ -1489,10 +1531,10 @@ def main():
                      ('rescue_protein_introns',
                       a.rescue_protein_introns if a.rescue_protein_cov is not None else ''),
                      ('rescued_loci', sum(s['why'] == 'primary_protein_rescue' for s in S))]
-            if a.split_loci:
-                rows += [('split_loci', a.split_loci), ('split_genes', sum(s['why'] == 'primary_split' for s in S))]
         else:
             rows += [('min_locus', a.min_locus)]
+        if a.split_loci:
+            rows += [('split_loci', a.split_loci), ('split_genes', sum(s['why'] == 'primary_split' for s in S))]
         with open(a.settings, 'w') as fh:
             fh.write('key\tvalue\n' + ''.join(f'{k}\t{v}\n' for k, v in rows))
 
@@ -1505,7 +1547,8 @@ def main():
     print('settings: ' + ' '.join(f'{k}={v}' for k, v in cfg.items()) +
           f' drop_lone_rna_conflict={a.drop_lone_rna_conflict and bool(a.introns)}'
           f' rescue_lone_miniprot={a.rescue_lone_miniprot} prot_drop_partial={a.prot_drop_partial}'
-          f' drop_lone_single_exon={a.drop_lone_single_exon} keep_all={a.keep_all}', file=sys.stderr)
+          f' drop_lone_single_exon={a.drop_lone_single_exon} keep_all={a.keep_all}'
+          + (f' split_loci={a.split_loci}' if a.split_loci and clf is None else ''), file=sys.stderr)
     if clf is not None:
         print(f'classifier: {a.classifier} ({len(clf["trees"])} trees, {len(clf["features"])} features) '
               f't_locus={t_locus} t_iso={t_iso} unknown_clade={a.unknown_clade} '
@@ -1541,7 +1584,8 @@ def main():
     keys = (['primary', 'primary_protein_rescue', 'isoform_classifier', 'isoform_rejected', 'locus_below_min',
              'dropped_lone_single_exon'] + (['primary_split'] if a.split_loci else [])
             if clf is not None else
-            ['primary', 'isoform_tier', 'isoform_chain', 'isoform_drusilla_td2', 'isoform_rejected', 'locus_below_min'])
+            ['primary', 'isoform_tier', 'isoform_chain', 'isoform_drusilla_td2', 'isoform_rejected', 'locus_below_min']
+            + (['primary_split'] if a.split_loci else []))
     for k in keys:
         print(f'  {k}: {why[k]}', file=sys.stderr)
 

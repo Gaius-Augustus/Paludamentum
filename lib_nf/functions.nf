@@ -187,8 +187,8 @@ def rescueOpts(Map p, boolean applies) {
 }
 
 // The locus split of combine_genesets.py: 'cds' or 'span' (combine.split_loci),
-// or null when it does not apply: not the classifier of the evidence modes with
-// Tiberius (applies = false), or combine.split_loci null / false.
+// or null when it is off: combine.split_loci null / false, or applies = false.
+// It applies in every mode, with the classifier and with the tier rules.
 def splitValue(Map p, boolean applies) {
     def c = p.combine ?: [:]
     def v = c.split_loci
@@ -200,8 +200,8 @@ def splitValue(Map p, boolean applies) {
     return v
 }
 
-// ... as the option: combine_genesets.py splits by default in classifier mode,
-// so where it does not apply the option says so (--split-loci none).
+// ... as the option: combine_genesets.py splits by default, so when it is off
+// the option says so (--split-loci none).
 def splitOpts(Map p, boolean applies) {
     return "--split-loci ${splitValue(p, applies) ?: 'none'}"
 }

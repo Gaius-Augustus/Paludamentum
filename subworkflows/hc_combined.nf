@@ -249,8 +249,8 @@ workflow HC_COMBINED {
     // its introns; with the same classifier only, the one this was measured with
     def rescue_opts = rescueOpts(params_map, clfParam && transcripts && tiberius)
     // locus split (combine.split_loci): candidates that share no CDS base with a selected gene become
-    // genes of their own instead of its isoforms; same scope as the rescue, where it was measured
-    def split_opts = splitOpts(params_map, clfParam && transcripts && tiberius)
+    // genes of their own instead of its isoforms; in every mode, with the classifier or the tier rules
+    def split_opts = splitOpts(params_map, true)
     def sel_opts = [frag_opts, rescue_opts, split_opts].findAll().join(' ')
 
     def combined = COMBINE_GENESETS(

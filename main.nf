@@ -317,7 +317,7 @@ workflow {
         clfRescueIntrons: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
                           (params.combine.rescue_protein_introns != null ? params.combine.rescue_protein_introns : 0.5) : null,
         // the locus split ('cds' / 'span'); null when it does not apply
-        clfSplitLoci: splitValue(params, clfModel != null && transcriptMode && runTiberius),
+        clfSplitLoci: splitValue(params, true),
     ]
     def version = workflow.manifest.version ?: 'unknown'
     file("${outdir}/citations.md").text = citationsText(run, version)
