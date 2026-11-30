@@ -102,13 +102,17 @@ def main() -> None:
 
     chosen, why = choose({k: v["complete"] for k, v in ab.items()}, {k: v["complete"] for k, v in ld.items()},
                          a.tolerance)
+    def fmt(v):
+        """a percentage with two decimals, as compleasm writes it (S + D is a float sum)"""
+        return f"{v:.2f}" if isinstance(v, float) else str(v)
+
     if a.out:
         with open(a.out, "w") as fh:
             fh.write("set\tt_locus\t" + "\t".join(FIELDS) + "\tchosen\n")
             for name, v in ab.items():
-                fh.write(f"{name}\t\t" + "\t".join(str(v[f]) for f in FIELDS) + "\t\n")
+                fh.write(f"{name}\t\t" + "\t".join(fmt(v[f]) for f in FIELDS) + "\t\n")
             for t in sorted(ld, reverse=True):
-                fh.write(f"combined\t{t:g}\t" + "\t".join(str(ld[t][f]) for f in FIELDS)
+                fh.write(f"combined\t{t:g}\t" + "\t".join(fmt(ld[t][f]) for f in FIELDS)
                          + f"\t{int(t == chosen)}\n")
     print(f"locus threshold {chosen:g}: {why}", file=sys.stderr)
     print(f"{chosen:g}")

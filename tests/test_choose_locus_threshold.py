@@ -72,8 +72,16 @@ def test_script_writes_the_table_and_prints_the_threshold(tmp_path):
     rows = [line.split("\t") for line in out.read_text().splitlines()]
     assert rows[0] == ["set", "t_locus", "complete", "single", "duplicated", "fragmented", "missing", "n", "chosen"]
     assert [(r[0], r[1], r[2], r[-1]) for r in rows[1:]] == [
-        ("vipsania", "", "74.3", ""), ("combined", "0.225", "70.0", "0"),
-        ("combined", "0.1", "73.5", "1"), ("combined", "0.05", "74.0", "0")]
+        ("vipsania", "", "74.30", ""), ("combined", "0.225", "70.00", "0"),
+        ("combined", "0.1", "73.50", "1"), ("combined", "0.05", "74.00", "0")]
+
+
+def test_completeness_is_rounded_to_two_decimals(tmp_path):
+    out = tmp_path / "t.tsv"
+    r = run("--ladder", f"0.225={summary(tmp_path / 'a.txt', 65.29, 5.34)}", "--out", str(out))
+    assert r.returncode == 0, r.stderr
+    row = out.read_text().splitlines()[1].split("\t")
+    assert row[:5] == ["combined", "0.225", "70.63", "65.29", "5.34"]
 
 
 def test_missing_or_empty_summary_counts_as_zero_complete(tmp_path):
