@@ -1,4 +1,6 @@
 nextflow.enable.dsl=2
+
+include { bam2hintsMinIntronLen } from '../lib_nf/functions.nf'
 process HISAT2_BUILD {
   label 'container', 'bigmem'
   // hisat2-build segfaults with very high thread counts on large genomes;
@@ -174,12 +176,17 @@ workflow MERGE_BAMS {
 
 
 // The BAM is coordinate-sorted (MERGE_BAMS).
+// Intron hints of a BAM. The minimum intron length is bam2hints' default (32 bp)
+// unless params.bam2hints_minintronlen or the clade's bam2hints_minintronlen in the HC
+// table sets it (bam2hintsMinIntronLen).
 process BAM2HINTS {
   label 'container', 'bigmem'
   input: path bam; path genome
   output: path "${bam.simpleName}.hints.gff", emit: hints
-  script: """
-  ${params.tools.bam2hints} --intronsonly --in=${bam} --out=introns.temp
+  script:
+  def minintronlen = bam2hintsMinIntronLen(params)
+  """
+  ${params.tools.bam2hints} --intronsonly${minintronlen != null ? " --minintronlen=${minintronlen}" : ''} --in=${bam} --out=introns.temp
   filterIntronsFindStrand.pl ${genome} introns.temp --score > "${bam.simpleName}.hints.gff"
   """
 

@@ -1,17 +1,22 @@
 # Clade of the gene finder model (Tiberius target_species of
 # params.tiberius.model_cfg, or the Vipsania model). Case is ignored. In
 # evidence modes, Paludamentum runs the same unified HC flow regardless of
-# clade (combine_genesets.py); this table has two jobs:
+# clade (combine_genesets.py); this table has three jobs:
 #   1. decide whether `--drop-lone-single-exon tiberius` is passed to
 #      combine_genesets.py (set for Insecta / Lepidoptera clades: Tiberius
-#      overpredicts single-exon genes in insects), and
+#      overpredicts single-exon genes in insects),
 #   2. name the training clade of the selection classifier that covers the
 #      clade (`classifier_clade`: embryophyta, fungi, insects or vertebrates).
 #      A clade without it, or not listed here, is new to the classifier and
 #      gets its conservative locus threshold (combine_genesets.py
 #      --unknown-clade), unless its entry sets `standard_thresholds: true`:
 #      then the thresholds of the training clades apply although the
-#      classifier has not seen the clade (Chlorophyta, Bacillariophyta).
+#      classifier has not seen the clade (Chlorophyta, Bacillariophyta), and
+#   3. set the minimum intron length of the RNA-Seq / Iso-Seq intron hints
+#      (`bam2hints_minintronlen`, bam2hints --minintronlen; default 32 bp) for
+#      clades with shorter introns: bam2hints discards every alignment with a gap
+#      longer than 14 bp (--maxgaplen) and shorter than this.
+#      params.bam2hints_minintronlen overrides it.
 #
 # Drusilla runs the one model of all clades (params.drusilla.model, default
 # drusilla_model); this table does not choose it.
@@ -45,3 +50,13 @@ clades:
   # than diatoms and stays unknown
   Bacillariophyta:
     standard_thresholds: true
+  # Alveolata (the Vipsania model sd2zcj7u) and the ciliates in it: introns of
+  # 15 to 25 bp (Stentor, Paramecium) lie below bam2hints' minimum of 32 bp, so the
+  # intron hints held almost none of them (bam2hints discarded their alignments; protist benchmark, Nov 2026: 83 % of the
+  # reference introns of Paramecium bursaria and 99 % of those of Stentor coeruleus
+  # are shorter than 32 bp). 20 bp, the shortest intron HISAT2 aligns. Not training
+  # clades of the classifier (conservative locus threshold, as without an entry).
+  Alveolata: &alveolata
+    vipsania_models: [sd2zcj7u]
+    bam2hints_minintronlen: 20
+  Ciliophora: *alveolata

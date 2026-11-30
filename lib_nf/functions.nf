@@ -155,6 +155,18 @@ def hcClade(p) {
     return [name: candidates ? candidates[0] : null, entry: null]
 }
 
+// The minimum intron length of bam2hints (--minintronlen) for the intron hints of the
+// RNA-Seq and Iso-Seq BAMs: params.bam2hints_minintronlen, else bam2hints_minintronlen of
+// the clade's entry in the HC table (hcClade), else null (the bam2hints default,
+// 32 bp). Ciliates have introns of 15 to 25 bp, which the default drops.
+def bam2hintsMinIntronLen(p) {
+    def v = p.bam2hints_minintronlen != null ? p.bam2hints_minintronlen : hcClade(p).entry?.bam2hints_minintronlen
+    if( v == null ) return null
+    if( !(v.toString().isInteger()) || (v as Integer) < 1 )
+        error "bam2hints_minintronlen: a whole number >= 1, not '${v}'."
+    return v as Integer
+}
+
 // Whether the selection classifier treats the clade (hcClade) as new to it, with
 // its conservative locus threshold (combine_genesets.py --unknown-clade): no
 // classifier_clade in the HC table, and no standard_thresholds either.

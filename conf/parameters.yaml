@@ -136,7 +136,8 @@ genome: /path/to/genome.fa
 # threads: 48                    # CPUs reserved per task
 # mode: null                     # inferred: abinitio, proteins, rnaseq, isoseq, mixed
 # min_alignment_rate: 80         # libraries below this mapping rate are dropped
-# hc_table: conf/hc_genes.yaml   # clade of the gene finder model (insect flag, classifier clade, standard_thresholds)
+# hc_table: conf/hc_genes.yaml   # clade of the gene finder model (insect flag, classifier clade, standard_thresholds, bam2hints_minintronlen)
+# bam2hints_minintronlen: 20        # minimum intron length of the RNA-Seq / Iso-Seq intron hints (default: the clade's, else 32)
 # auto_model: true               # one model given in a run with evidence: the launcher adds the matching
 #                                # model of the other gene finder (README, "Matching models")
 
