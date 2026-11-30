@@ -429,6 +429,46 @@ def test_t_locus_overrides_the_fragmented_threshold(synth):
     assert (s["t_locus"], s["t_locus_source"], s["fragmented"]) == ("0.5", "t_locus", "1")
 
 
+def test_ladder_thresholds_start_at_the_runs_threshold():
+    assert cg.ladder_thresholds(0.225, "0.2,0.15,0.1,0.05") == [0.225, 0.2, 0.15, 0.1, 0.05]
+    # thresholds at or above the run's and repeats are left out; order does not matter
+    assert cg.ladder_thresholds(0.25, "0.1, 0.3,0.25,0.19,0.1,") == [0.25, 0.19, 0.1]
+    with pytest.raises(SystemExit):
+        cg.ladder_thresholds(0.25, "0.1,low")
+
+
+def test_ladder_writes_one_gene_set_per_threshold_and_keeps_the_runs_selection(synth):
+    """P of the synth loci: 0.68 (tA), 0.20 (tC), 0.18 (vD). The model's 0.25 keeps one locus, 0.19 two,
+    0.1 all three; 0.3 is above the run's threshold and 0.25 is the run's own."""
+    combine(synth, "base", "--classifier", str(MODEL), "--settings", str(synth / "base.tsv"))
+    ladder = synth / "lad"
+    _, _, err = combine(synth, "lad", "--classifier", str(MODEL), "--t-locus-ladder", "0.19,0.1,0.3,0.25",
+                        "--ladder-dir", str(ladder), "--settings", str(synth / "lad.tsv"))
+    for ext in (".gtf", ".report.tsv"):
+        assert (synth / f"lad{ext}").read_text() == (synth / f"base{ext}").read_text()
+    assert read_settings(synth / "lad.tsv") == read_settings(synth / "base.tsv")
+    rows = (ladder / "ladder.tsv").read_text().splitlines()
+    assert rows == ["t_locus\tgenes\ttranscripts\tfile", "0.25\t1\t1\tt0.25.gff3",
+                    "0.19\t2\t2\tt0.19.gff3", "0.1\t3\t3\tt0.1.gff3"]
+    for name, n in (("t0.25.gff3", 1), ("t0.19.gff3", 2), ("t0.1.gff3", 3)):
+        lines = (ladder / name).read_text().splitlines()
+        assert lines[0] == "##gff-version 3"
+        assert sum(line.split("\t")[2] == "gene" for line in lines[1:]) == n
+    assert "ladder: t_locus 0.19: 2 genes, 2 transcripts" in err
+
+
+def test_t_locus_source_is_recorded_and_both_options_need_their_counterparts(synth):
+    _, kept, _ = combine(synth, "src", "--classifier", str(MODEL), "--t-locus", "0.1", "--t-locus-source", "busco",
+                         "--settings", str(synth / "src.tsv"))
+    assert len(kept) == 3
+    s = read_settings(synth / "src.tsv")
+    assert (s["t_locus"], s["t_locus_source"]) == ("0.1", "busco")
+    r = combine(synth, "nolad", "--t-locus-ladder", "0.1", check=False)
+    assert r.returncode != 0 and "--t-locus-ladder needs --classifier" in r.stderr
+    r = combine(synth, "nosrc", "--classifier", str(MODEL), "--t-locus-source", "busco", check=False)
+    assert r.returncode != 0 and "--t-locus-source needs --t-locus" in r.stderr
+
+
 def test_fragmented_options_are_inert_without_genome_or_both_options(synth):
     write_fasta(synth / "frag.fa", [(f"s{i}", 1000) for i in range(20)])
     combine(synth, "nog", "--classifier", str(MODEL), *FRAG, "--settings", str(synth / "n.tsv"))

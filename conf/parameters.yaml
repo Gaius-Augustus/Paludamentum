@@ -208,6 +208,9 @@ vipsania:
 #   rescue_protein_cov: 0.9      # evidence modes with Tiberius: keep a locus below the threshold if a multi-exon model has a DIAMOND hit covering this share of model and protein ...
 #   rescue_protein_introns: 0.5  # ... and protein hints for this share of its introns (rescue_protein_cov: null = off)
 #   split_loci: cds              # every mode: models sharing no CDS base with a selected gene become genes of their own (span: no span overlap; null = off)
+#   t_locus_busco: false         # classifier mode, needs qc.busco_lineage: lower the locus threshold to the highest of ...
+#   t_locus_busco_ladder: '0.2,0.15,0.1,0.05'   # ... these whose gene set is at most ...
+#   t_locus_busco_tolerance: 1.0 # ... this many points less BUSCO-complete (compleasm) than the most complete ab initio gene set
 #   min_locus: 4                # tier rules: keep a locus if its best model reaches this tier (default 4)
 
 # ------------------------------------------------------------

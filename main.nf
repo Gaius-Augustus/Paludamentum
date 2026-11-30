@@ -16,7 +16,7 @@ include { AB_INITIO } from './subworkflows/ab_initio.nf'
 include { HC_COMBINED } from './subworkflows/hc_combined.nf'
 include { STRINGTIE_ASSEMBLE_MIX; STRINGTIE_ASSEMBLE_ISO as STRINGTIE_ASSEMBLE_CHAINS; ASSEMBLY_HINTS; CONCAT_ASSEMBLIES } from './modules/assembly.nf'
 include { VARUS_INPUT as VARUS_INPUT_MIX } from './modules/varus.nf'
-include { POSTPROCESS; buscoLineage; checkPostprocessParams } from './subworkflows/postprocess.nf'
+include { POSTPROCESS; BUSCO_CACHE; buscoLineage; checkPostprocessParams } from './subworkflows/postprocess.nf'
 
 workflow {
   main:
@@ -110,6 +110,13 @@ workflow {
     // Tiberius, which has table-1 models only, does not run.
     def TABLE = translationTable(params)
     checkPostprocessParams(params)
+    // The BUSCO lineage (qc.busco_lineage) and its directory, downloaded once: for the completeness of the
+    // final annotation (POSTPROCESS) and for the locus threshold by marker genes (HC_COMBINED,
+    // combine.t_locus_busco)
+    def BUSCO_LINEAGE = buscoLineage(params.qc?.busco_lineage)
+    def busco_dir = (BUSCO_LINEAGE && (truthy(params.qc?.compleasm) || truthy(params.qc?.busco) ||
+                                       truthy(params.combine?.t_locus_busco))) ?
+        BUSCO_CACHE(BUSCO_LINEAGE).dir : nextflow.Channel.empty()
     if( TABLE != 1 ) {
       log.info "Translation table: ${TABLE} (TD2 -G, Drusilla frame recoding, miniprot -T, Vipsania trained on the genome)"
       if( params.tiberius?.model_cfg )
@@ -318,6 +325,10 @@ workflow {
                           (params.combine.rescue_protein_introns != null ? params.combine.rescue_protein_introns : 0.5) : null,
         // the locus split ('cds' / 'span'); null when it does not apply
         clfSplitLoci: splitValue(params, true),
+        // the locus threshold by marker genes: the lower thresholds it may choose; null when it does not apply
+        clfTLocusBusco: (clfModel != null && truthy(params.combine?.t_locus_busco) && params.combine?.t_locus == null &&
+                         BUSCO_LINEAGE) ? (params.combine.t_locus_busco_ladder ?: '0.2,0.15,0.1,0.05').toString().replaceAll(/\s+/, '') : null,
+        clfTLocusBuscoTolerance: params.combine?.t_locus_busco_tolerance != null ? params.combine.t_locus_busco_tolerance : 1.0,
     ]
     def version = workflow.manifest.version ?: 'unknown'
     file("${outdir}/citations.md").text = citationsText(run, version)
@@ -376,7 +387,8 @@ workflow {
       def hc = HC_COMBINED(
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           empty_file, empty_file, empty_file, empty_file,
-          tib.gff, empty_file, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), false
+          tib.gff, empty_file, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), false,
+          BUSCO_LINEAGE, busco_dir
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -406,7 +418,8 @@ workflow {
       def hc = HC_COMBINED(
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           pe.proteindb, pe.scored_gff, pe.prot_traingff, pe.prot_hc_hints,
-          tib.gff, tib_prot, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), true
+          tib.gff, tib_prot, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), true,
+          BUSCO_LINEAGE, busco_dir
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -535,7 +548,8 @@ workflow {
           pe.proteindb, pe.scored_gff, pe.prot_traingff, pe.prot_hc_hints,
           runTiberius ? ab.gff : empty_file, runTiberius ? ab_prot : empty_file, params, true,
           runTiberius, !runTiberius,
-          runTiberius ? nextflow.Channel.empty() : ab.gff, runTiberius ? nextflow.Channel.empty() : ab_prot, true
+          runTiberius ? nextflow.Channel.empty() : ab.gff, runTiberius ? nextflow.Channel.empty() : ab_prot, true,
+          BUSCO_LINEAGE, busco_dir
       )
 
       final_gff = hc.gff
@@ -590,6 +604,6 @@ workflow {
           hc: combinedMode ? 'combined' : null,
       ]
       POSTPROCESS(final_gff, inp.genome, genome_chunks, post_prefix, genefinder_versions, MODE,
-                  asm_short, asm_long, hints, runInfo)
+                  asm_short, asm_long, hints, runInfo, busco_dir)
     }
 }

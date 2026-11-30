@@ -390,6 +390,7 @@ def methodsHighConfidence(Map ctx, Map run) {
              (run.clfTLocusFragmented != null ?
                  " (${run.clfTLocusFragmented} on a fragmented assembly, one whose L50 exceeds " +
                  "${run.clfFragmentedL50} sequences; `intermediate/combined.settings.tsv` gives the L50 and the threshold of this run)" : '') +
+             buscoThresholdText(run) +
              ", and further models of the locus if theirs reached ${run.clfTIso}" +
              (run.clfRescueCov != null ?
                  "; a locus below the threshold was kept all the same if one of its models had at least two CDS exons, " +
@@ -417,12 +418,23 @@ def methodsAbInitioCombined(Map ctx, Map run) {
            (run.classifier ?
                'selected with its gradient-boosted tree classifier for runs without evidence, which predicts from the ' +
                'tool agreement, the structure and the locus context of a model the probability that its CDS is correct: ' +
-               "the most probable model of a locus was kept if its probability reached ${run.clfTLocus}, and further " +
+               "the most probable model of a locus was kept if its probability reached ${run.clfTLocus}" +
+               buscoThresholdText(run) + ", and further " +
                "models of the locus if theirs reached ${run.clfTIso}" + splitText(run) +
                (insect ? '; single-exon Tiberius-only models were never selected (insect run, ' +
                          '`--drop-lone-single-exon tiberius`)' : '') + '.' :
                'tiered from their supporting tool set; each locus whose best model reached a tier of ' +
                "${numText(run.minLocus)}${flag} was kept" + splitText(run) + '.')
+}
+
+// The locus threshold by marker genes (combine.t_locus_busco; run.clfTLocusBusco: the lower thresholds,
+// null when it does not apply) as a clause after the locus threshold.
+def buscoThresholdText(Map run) {
+    return run.clfTLocusBusco != null ?
+        " or a lower threshold (${run.clfTLocusBusco.split(',').join(', ')}) chosen by BUSCO markers: the highest " +
+        "threshold whose gene set was at most ${run.clfTLocusBuscoTolerance} points less complete (compleasm, protein " +
+        "mode, lineage ${run.buscoLineage}) than the most complete *ab initio* gene set " +
+        '(`qc/locus_threshold_busco.tsv` gives the completeness of each gene set and the threshold of this run)' : ''
 }
 
 // The locus split (combine.split_loci, run.clfSplitLoci 'cds' / 'span' / null) as a clause of the selection

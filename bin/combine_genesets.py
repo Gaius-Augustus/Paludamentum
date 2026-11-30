@@ -64,6 +64,11 @@ one gene finder with partial RNA-Seq support, fell below the threshold and were 
 Full-length transcripts (--chains) were not available for the training species, so they enter as a correction
 of P: the log-odds of a structure whose CDS chain lies in one full-length transcript move by
 --chain-logit-full, those of a 'partial' structure by --chain-logit-partial (calibrated on H. sapiens).
+Threshold ladder (--t-locus-ladder T,T,...): the gene sets selected at the run's locus threshold and at each
+lower threshold of the list are written to --ladder-dir (t<T>.gff3, with ladder.tsv), so that the threshold can
+be chosen afterwards by the marker genes each set contains (Paludamentum: combine.t_locus_busco, compleasm in
+protein mode); the main output, the report and the settings keep the run's threshold. The run with the chosen
+threshold passes it as --t-locus with --t-locus-source busco, which the settings record as its source.
 --min-locus, --iso-* and the RNA / protein rule switches have no effect in this mode; --tier-table is refused.
 The model was trained on the keep-all pools of 15 species with gffcompare labels (see conf/ in Paludamentum).
 
@@ -81,6 +86,7 @@ import bisect
 import gzip
 import json
 import math
+import os
 import re
 import sys
 from collections import defaultdict
@@ -1225,6 +1231,64 @@ def write_transcript_gff3(out, s, gid, tid, rep):
                             f'ID={tid}.stop;Parent={tid}'))
 
 
+def write_gene_set(path, by_cl, split_loci):
+    """Write the kept structures of every cluster as genes (one per cluster, or with split_loci one per gene
+    index within it), in genome order; GFF3 when the path ends in .gff3 / .gff, GTF otherwise. Sets
+    s['out_tid'] on the written structures and removes it from the others (a previous call may have set it).
+    Returns (genes, transcripts)."""
+    for m in by_cl.values():
+        for s in m:
+            s.pop('out_tid', None)
+    if split_loci:
+        out_genes = defaultdict(list)
+        for cid, m in by_cl.items():
+            for s in m:
+                if s['keep']:
+                    out_genes[(cid, s['sub'])].append(s)
+        gene_order = sorted(out_genes, key=lambda k: (out_genes[k][0]['contig'],
+                                                      min(x['segs'][0][0] for x in out_genes[k]), k))
+    else:
+        out_genes = by_cl
+        gene_order = sorted(by_cl, key=lambda cid: (by_cl[cid][0]['contig'],
+                                                    min(x['segs'][0][0] for x in by_cl[cid])))
+    emit_gff3 = path.lower().endswith(('.gff3', '.gff'))
+    gene_no = n_kept = 0
+    with open(path, 'w') as out:
+        if emit_gff3:
+            out.write('##gff-version 3\n')
+        for cid in gene_order:
+            sel = sorted((s for s in out_genes[cid] if s['keep']), key=lambda s: s['rank'])
+            if not sel:
+                continue
+            gene_no += 1
+            gid = f'g{gene_no}'
+            c, st = sel[0]['contig'], sel[0]['strand']
+            lo = min(min([e[0] for e in s['rep']['exons']] + [s['segs'][0][0]]) for s in sel)
+            hi = max(max([e[1] for e in s['rep']['exons']] + [s['segs'][-1][1]]) for s in sel)
+            if emit_gff3:
+                write_gene_gff3(out, c, st, gid, lo, hi)
+            else:
+                out.write(f'{c}\tcombined\tgene\t{lo}\t{hi}\t.\t{st}\t.\tgene_id "{gid}";\n')
+            for k, s in enumerate(sel, 1):
+                s['out_tid'] = f'{gid}.t{k}'
+                if emit_gff3:
+                    write_transcript_gff3(out, s, gid, s['out_tid'], s['rep'])
+                else:
+                    write_transcript(out, s, gid, s['out_tid'], s['rep'])
+                n_kept += 1
+    return gene_no, n_kept
+
+
+def ladder_thresholds(t_locus, spec):
+    """The thresholds of --t-locus-ladder: the run's locus threshold first, then the listed thresholds below
+    it, highest first, without repeats."""
+    try:
+        listed = {float(x) for x in spec.split(',') if x.strip()}
+    except ValueError:
+        sys.exit(f'--t-locus-ladder: comma-separated numbers, not {spec!r}')
+    return [t_locus] + sorted((t for t in listed if t < t_locus), reverse=True)
+
+
 # ----------------------------------------------------------------------------- main
 
 def main():
@@ -1324,6 +1388,15 @@ def main():
                         'selected gene are selected again as a locus of their own (classifier or tier rules); '
                         "'cds': no shared CDS base, 'span': no overlap of the CDS spans, 'none': one gene per "
                         'cluster (see the module docstring) [cds]')
+    g.add_argument('--t-locus-source', metavar='LABEL',
+                   help='with --t-locus: the source of the threshold recorded in --settings (e.g. busco) '
+                        "instead of 't_locus'")
+    g.add_argument('--t-locus-ladder', metavar='T,T,...',
+                   help='also write the gene sets selected at the run\'s locus threshold and at each lower '
+                        'threshold of the list to --ladder-dir (t<T>.gff3 and ladder.tsv); the main output keeps '
+                        'the run\'s threshold')
+    g.add_argument('--ladder-dir', default='ladder', metavar='DIR',
+                   help='directory of the --t-locus-ladder gene sets [ladder]')
     g.add_argument('--settings', metavar='TSV',
                    help='write the assembly statistics and the thresholds the selection used (key, value)')
     g.add_argument('--chain-logit-full', type=float, default=CHAIN_LOGIT_FULL, metavar='W',
@@ -1332,6 +1405,10 @@ def main():
     g.add_argument('--chain-logit-partial', type=float, default=CHAIN_LOGIT_PARTIAL, metavar='W',
                    help=f"with --chains: the same for 'partial' chain support [{CHAIN_LOGIT_PARTIAL}]")
     a = ap.parse_args()
+    if a.t_locus_ladder and not a.classifier:
+        sys.exit('--t-locus-ladder needs --classifier')
+    if a.t_locus_source and a.t_locus is None:
+        sys.exit('--t-locus-source needs --t-locus')
 
     clf = None
     clf_drop_se = set()
@@ -1447,6 +1524,8 @@ def main():
     if clf is not None:
         t_locus, t_locus_source = select_t_locus(clf, a.t_locus, a.unknown_clade,
                                                  a.t_locus_fragmented if fragmented else None)
+        if a.t_locus_source:
+            t_locus_source = a.t_locus_source
         t_iso = a.t_iso if a.t_iso is not None else float(clf['t_iso'])
         if asm is not None:
             print(f'assembly: {asm["n_seqs"]} sequences, {asm["length"]} bp, L50 {asm["l50"]}, N50 {asm["n50"]} bp'
@@ -1460,56 +1539,23 @@ def main():
             p = [chain_adjust(pi, s['chain_support'], a.chain_logit_full, a.chain_logit_partial) for pi, s in zip(p, S)]
         rescuable = ({s['_ix'] for s in S if protein_rescuable(s, a.rescue_protein_cov, a.rescue_protein_introns)}
                      if a.rescue_protein_cov is not None else set())
+        if a.t_locus_ladder:
+            os.makedirs(a.ladder_dir, exist_ok=True)
+            with open(os.path.join(a.ladder_dir, 'ladder.tsv'), 'w') as fh:
+                fh.write('t_locus\tgenes\ttranscripts\tfile\n')
+                for t in ladder_thresholds(t_locus, a.t_locus_ladder):
+                    classifier_select(S, by_cl, p, t, t_iso, unselectable, rescuable, split=a.split_loci)
+                    name = f't{t:g}.gff3'
+                    genes, n_tx = write_gene_set(os.path.join(a.ladder_dir, name), by_cl, a.split_loci)
+                    fh.write(f'{t:g}\t{genes}\t{n_tx}\t{name}\n')
+                    print(f'ladder: t_locus {t:g}: {genes} genes, {n_tx} transcripts', file=sys.stderr)
+        # the run's selection last: the main output, the report and the settings follow it
         classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable, split=a.split_loci)
     elif a.split_loci:
         for members in by_cl.values():
             split_decide(members, SPLIT_OVERLAP[a.split_loci], **cfg)
 
-    def cl_pos(cid):
-        m = by_cl[cid]
-        return (m[0]['contig'], min(x['segs'][0][0] for x in m))
-
-    # genes to write: one per cluster, or with --split-loci one per (cluster, gene index within it)
-    if a.split_loci:
-        out_genes = defaultdict(list)
-        for cid, m in by_cl.items():
-            for s in m:
-                if s['keep']:
-                    out_genes[(cid, s['sub'])].append(s)
-        gene_order = sorted(out_genes, key=lambda k: (out_genes[k][0]['contig'],
-                                                      min(x['segs'][0][0] for x in out_genes[k]), k))
-    else:
-        out_genes = by_cl
-        gene_order = sorted(by_cl, key=cl_pos)
-
-    # Output format from the extension: .gff3 / .gff -> GFF3; everything else -> GTF.
-    out_lower = a.out.lower()
-    emit_gff3 = out_lower.endswith('.gff3') or out_lower.endswith('.gff')
-
-    gene_no = n_kept = 0
-    with open(a.out, 'w') as out:
-        if emit_gff3:
-            out.write('##gff-version 3\n')
-        for cid in gene_order:
-            sel = sorted((s for s in out_genes[cid] if s['keep']), key=lambda s: s['rank'])
-            if not sel:
-                continue
-            gene_no += 1
-            gid = f'g{gene_no}'
-            c, st = sel[0]['contig'], sel[0]['strand']
-            lo = min(min([e[0] for e in s['rep']['exons']] + [s['segs'][0][0]]) for s in sel)
-            hi = max(max([e[1] for e in s['rep']['exons']] + [s['segs'][-1][1]]) for s in sel)
-            if emit_gff3:
-                write_gene_gff3(out, c, st, gid, lo, hi)
-            else:
-                out.write(f'{c}\tcombined\tgene\t{lo}\t{hi}\t.\t{st}\t.\tgene_id "{gid}";\n')
-            for k, s in enumerate(sel, 1):
-                s['out_tid'] = f'{gid}.t{k}'
-                if emit_gff3:
-                    write_transcript_gff3(out, s, gid, s['out_tid'], s['rep'])
-                else:
-                    write_transcript(out, s, gid, s['out_tid'], s['rep'])
-                n_kept += 1
+    gene_no, n_kept = write_gene_set(a.out, by_cl, a.split_loci)
 
     if a.report:
         with open(a.report, 'w') as rp:
