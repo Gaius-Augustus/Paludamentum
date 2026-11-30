@@ -297,6 +297,16 @@ Base values against the reference annotation, intron values against held-out
 RNA-Seq junctions. The *Vipsania* input of *P. bursaria* has a base
 sensitivity of 89.9.
 
+End to end on *P. bursaria* (whole genome, `ciliophora_odb12`, the benchmark's
+inputs): compleasm finds 74.03 % of the markers complete in the Vipsania input
+and 70.63, 72.09, 73.18, 73.90 and 74.15 % at 0.225, 0.2, 0.15, 0.1 and 0.05,
+so the run chose 0.15 (compleasm puts the gene sets closer to the input than
+BUSCO did above). Against the run at 0.225: 16,521 instead of 14,660 genes,
+base sensitivity 73.3 → 85.8 at precision 97.0 → 96.9, sensitivity on the
+reference genes confirmed by held-out RNA-Seq 63.7 → 68.9 (multi-exon) and
+78.5 → 81.3 (single-exon), BUSCO 70.9 → 73.4, OMArk complete 85.4 → 88.3,
+intron recall 77.3 → 88.1 at precision 47.1 → 45.6.
+
 `intermediate/combined.settings.tsv` (`key`, `value`) records what a run
 used: `selection`, `assembly_sequences`, `assembly_length`, `assembly_n50`,
 `assembly_l50`, `fragmented_l50`, `fragmented` (0/1) and, in classifier mode,
