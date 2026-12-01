@@ -253,7 +253,7 @@ gave nearly the same (insects slightly worse). In vertebrate assemblies with
 many merged genes the gain was larger (BUSCO +3.0 to +9.5 on three low-BUSCO
 assemblies).
 
-## Locus threshold by marker genes
+## Locus threshold from the threshold ladder
 
 A locus whose best candidate stays below the locus threshold is dropped with
 all its candidates (`locus_below_min`), also where the *ab initio* gene finder
@@ -262,56 +262,65 @@ had the right model. On genomes unlike the classifier's training species
 a low probability: on protists the ORF callers often disagree with the gene
 finder (on ciliates with genetic code 6, the ORFs of the assembled transcripts
 start later than the Vipsania model in about a third of the loci), and the
-classifier rewards agreement. BUSCO shows this loss: the gene set has fewer
-complete markers than its *ab initio* input.
+classifier rewards agreement.
 
-With `combine.t_locus_busco` (classifier mode, needs `qc.busco_lineage`;
-`combine.t_locus` overrides it) the combine step runs twice. The first run
-(`--t-locus-ladder`) also writes the gene sets selected at the run's locus
-threshold and at each lower threshold of `combine.t_locus_busco_ladder`
-(`0.2,0.15,0.1,0.05`) to `ladder/` (`intermediate/locus_threshold/` holds its
-report, settings and `ladder.tsv`). `LOCUS_THRESHOLD_BUSCO` translates every
+With `combine.t_locus_auto` (classifier mode; `combine.t_locus` overrides it)
+the combine step runs twice. The first run (`--t-locus-ladder`) also writes the
+gene sets selected at the run's locus threshold and at each lower threshold of
+`combine.t_locus_ladder` (`0.2,0.15,0.1,0.05,0.03,0.02,0.01`) to `ladder/`
+(`intermediate/locus_threshold/` holds its report, settings and `ladder.tsv`).
+`LOCUS_THRESHOLD_INTRONS` (`locus_threshold_introns.py`) compares the introns of
+every gene set of the ladder (the gaps between the CDS parts of its
+transcripts) with the intron hints of the run: the RNA-Seq / Iso-Seq hints of
+bam2hints with at least two reads (`mult >= 2`, as `combine_genesets.py` counts
+an intron as supported) and the protein hints of miniprot (aln2hints). Recall
+is the share of the hint introns that are introns of the gene set, precision
+the share of the gene set's introns that are hints; the threshold with the
+highest F1 is chosen (on a tie the higher threshold). The second run selects
+with it (`--t-locus T --t-locus-source introns`) and gives
+`intermediate/combined.*` as usual; `qc/locus_threshold.tsv` lists recall,
+precision and F1 of every gene set against the RNA-Seq hints, the protein hints
+and both, and marks the chosen one.
+
+The ab initio combination (mode abinitio with both gene finders) has no intron
+hints. There `LOCUS_THRESHOLD_BUSCO` (needs `qc.busco_lineage`) translates every
 gene set of the ladder and the *ab initio* gene sets with the run's genetic
-code and runs compleasm in protein mode on each. `choose_locus_threshold.py`
+code, runs compleasm in protein mode on each, and `choose_locus_threshold.py`
 takes the highest threshold whose gene set is at most
 `combine.t_locus_busco_tolerance` (1.0) points less complete than the most
-complete *ab initio* gene set; if none comes that close, the most complete
-gene set of the ladder. The second run selects with that threshold (`--t-locus
-T --t-locus-source busco`) and gives `intermediate/combined.*` as usual.
-`qc/locus_threshold_busco.tsv` lists the completeness of every gene set and
-marks the chosen one. Where the run's threshold already keeps the markers of
-the *ab initio* input, it stays.
+complete *ab initio* gene set; if none comes that close, the most complete gene
+set of the ladder (`--t-locus-source busco`, `qc/locus_threshold_busco.tsv`).
 
-Evidence (protist benchmark, Nov 2026: the gene sets of the finished runs
-rebuilt at lower thresholds from `combined.report.tsv`, BUSCO in protein
-mode, tolerance 1 point), each value at the default threshold and at the
-chosen one:
+Evidence (protist benchmark, Nov 2026: 33 Paludamentum runs on 8 protist
+genomes, whole genome and 50 kb and 10 kb fragments, Vipsania with or without
+Tiberius; every gene set of the ladder 0.225 to 0.05 evaluated against held-out
+RNA-Seq and the reference genes it confirms). Mean change against the
+classifier's threshold for the rule of each signal:
 
-| Genome | Chosen | Base sensitivity | Base precision | Intron recall | Intron precision |
+| Rule | Sn on confirmed multi-exon genes | Sn on confirmed single-exon genes | Held-out intron F1 | Base F1 | BUSCO C |
 |---|---|---|---|---|---|
-| *Paramecium bursaria* (code 6, Vipsania self-trained) | 0.05 | 73.0 → 86.9 | 97.0 → 96.3 | 76.6 → 89.2 | 47.0 → 45.1 |
-| *Phaeodactylum tricornutum* | 0.05 | 85.3 → 91.1 | 91.6 → 91.2 | 59.5 → 62.1 | 96.4 → 89.4 |
-| *Stentor coeruleus*, *Aurantiochytrium limacinum* | 0.225 (unchanged) | | | | |
+| Intron F1, RNA-Seq and protein hints (`t_locus_auto`) | +2.88 | +1.65 | +3.82 | +4.00 | +2.72 |
+| Intron F1, RNA-Seq hints | +2.38 | +1.43 | +3.65 | +3.44 | +2.51 |
+| Intron F1, protein hints | +2.80 | +1.58 | +3.69 | +3.78 | +2.69 |
+| BUSCO within 1 point of the *ab initio* input | +0.66 | +0.47 | +0.62 | +1.63 | +0.87 |
+| BUSCO within 1 point of the most complete gene set | +1.61 | +0.94 | +2.11 | +2.56 | +2.25 |
 
-Base values against the reference annotation, intron values against held-out
-RNA-Seq junctions. The *Vipsania* input of *P. bursaria* has a base
-sensitivity of 89.9.
-
-End to end on *P. bursaria* (whole genome, `ciliophora_odb12`, the benchmark's
-inputs): compleasm finds 74.03 % of the markers complete in the Vipsania input
-and 70.63, 72.09, 73.18, 73.90 and 74.15 % at 0.225, 0.2, 0.15, 0.1 and 0.05,
-so the run chose 0.15 (compleasm puts the gene sets closer to the input than
-BUSCO did above). Against the run at 0.225: 16,521 instead of 14,660 genes,
-base sensitivity 73.3 → 85.8 at precision 97.0 → 96.9, sensitivity on the
-reference genes confirmed by held-out RNA-Seq 63.7 → 68.9 (multi-exon) and
-78.5 → 81.3 (single-exon), BUSCO 70.9 → 73.4, OMArk complete 85.4 → 88.3,
-intron recall 77.3 → 88.1 at precision 47.1 → 45.6.
+The intron rule chose 0.05, the lowest threshold tested, in nearly every run;
+the sensitivity on the confirmed genes rose in every run, and the held-out
+intron F1 in 26 of the 33 (up to +20.8) but fell by 1.7 to 3.5 points on
+*Aurantiochytrium limacinum* and *Dictyostelium discoideum*, a loss the intron
+F1 against the run's own hints does not show. BUSCO misses losses outside the
+conserved genes: on *Tetrahymena thermophila* compleasm finds 99.0 % of the
+markers complete at 0.225 (Vipsania input 99.3 %) while the threshold drops
+2,300 other genes (base sensitivity 76.1 against 93.8 for the input; at 0.05:
+93.4, held-out intron recall 75.8 → 89.8, precision 91.9 → 84.8). The ladder
+goes on to 0.01 to show where the gain ends.
 
 `intermediate/combined.settings.tsv` (`key`, `value`) records what a run
 used: `selection`, `assembly_sequences`, `assembly_length`, `assembly_n50`,
 `assembly_l50`, `fragmented_l50`, `fragmented` (0/1) and, in classifier mode,
-`t_locus`, `t_locus_source` (`t_locus`, `busco` for the threshold chosen by
-marker genes, `fragmented_assembly`, `model_unknown_clade` or `model`) and `t_iso`, then `rescue_protein_cov` and
+`t_locus`, `t_locus_source` (`t_locus`, `introns` or `busco` for the threshold
+chosen from the ladder, `fragmented_assembly`, `model_unknown_clade` or `model`) and `t_iso`, then `rescue_protein_cov` and
 `rescue_protein_introns` (empty when the rescue is off) and `rescued_loci` (the
 number of loci with `primary_protein_rescue`); with the tier rules `min_locus`
 instead. With the locus split (either selection) the file ends with

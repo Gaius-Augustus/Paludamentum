@@ -39,12 +39,13 @@ include { proteinsCommand } from '../lib_nf/functions.nf'
 // placeholder for the miniprot models, the miniprothint hints and the DIAMOND
 // tables of the gene finders, and selects with params.combine.classifier_abinitio.
 //
-// Locus threshold by marker genes (combine.t_locus_busco): a first run with
-// --t-locus-ladder in frag_opts also writes the gene sets of lower locus
-// thresholds (ladder/), LOCUS_THRESHOLD_BUSCO chooses one of them, and a
-// second run selects with it (--t-locus T --t-locus-source busco). The first
-// run publishes to intermediate/locus_threshold/ (pubsub), the second to
-// intermediate/ as a run without the option.
+// Locus threshold from the threshold ladder (combine.t_locus_auto): a first run
+// with --t-locus-ladder in frag_opts also writes the gene sets of lower locus
+// thresholds (ladder/), LOCUS_THRESHOLD_INTRONS (or, without intron hints,
+// LOCUS_THRESHOLD_BUSCO) chooses one of them, and a second run selects with it
+// (--t-locus T --t-locus-source introns|busco). The first run publishes to
+// intermediate/locus_threshold/ (pubsub), the second to intermediate/ as a run
+// without the option.
 process COMBINE_GENESETS {
   label 'container'
   publishDir "${params.outdir}/intermediate${pubsub}", pattern: "{combined.gff3,combined.report.tsv,combined.settings.tsv,ladder/ladder.tsv}", mode: 'copy', overwrite: true
@@ -84,9 +85,9 @@ process COMBINE_GENESETS {
     // --fragmented-l50 N --t-locus-fragmented T (fragmented-assembly threshold) and
     // --rescue-protein-cov C --rescue-protein-introns F (protein rescue), each only where it applies, and
     // --split-loci cds|span|none (locus split, every mode; 'none' when combine.split_loci is null: the script splits by default),
-    // and in the first run of combine.t_locus_busco --t-locus-ladder T,T,... --ladder-dir ladder
+    // and in the first run of combine.t_locus_auto --t-locus-ladder T,T,... --ladder-dir ladder
     val  frag_opts
-    // publishDir below intermediate: '' or '/locus_threshold' (first run of combine.t_locus_busco)
+    // publishDir below intermediate: '' or '/locus_threshold' (first run of combine.t_locus_auto)
     val  pubsub
 
   output:
@@ -147,7 +148,48 @@ process COMBINE_GENESETS {
   """
 }
 
-// The locus threshold by marker genes (combine.t_locus_busco): the BUSCO
+// The locus threshold from intron hints (combine.t_locus_auto in the modes with
+// RNA-Seq / Iso-Seq or protein evidence): locus_threshold_introns.py takes the
+// gene set of the threshold ladder of COMBINE_GENESETS whose introns have the
+// highest F1 against the intron hints of the run: the RNA-Seq / Iso-Seq hints of
+// BAM2HINTS with mult >= 2 and the protein hints of ALN2HINTS (miniprot). Empty
+// placeholders are left out; without any hint the run's threshold stays.
+process LOCUS_THRESHOLD_INTRONS {
+  label 'container'
+  publishDir "${params.outdir}/qc", pattern: 'locus_threshold.tsv', mode: 'copy', overwrite: true
+
+  input:
+    path ladder, stageAs: 'ladder/*'          // t<T>.gff3 and ladder.tsv
+    path introns, stageAs: 'introns/?/*'      // the intron hints per read type, or the empty placeholder
+    path prot_hints, stageAs: 'protein_hints/*'
+
+  output:
+    path "locus_threshold.tsv", emit: tsv
+    path "t_locus.txt",         emit: t_locus
+
+  script:
+  """
+  rna=""
+  for f in ${introns}; do
+      if [ -s "\$f" ]; then rna="\$rna \$f"; fi
+  done
+  prot=""
+  for f in ${prot_hints}; do
+      if [ -s "\$f" ]; then prot="\$prot \$f"; fi
+  done
+  locus_threshold_introns.py --ladder ladder/ladder.tsv \${rna:+--introns\$rna} \${prot:+--protein-introns\$prot} \\
+      --out locus_threshold.tsv > t_locus.txt
+  """
+
+  stub:
+  """
+  head -n 2 ladder/ladder.tsv | tail -n 1 | cut -f 1 > t_locus.txt
+  touch locus_threshold.tsv
+  """
+}
+
+// The locus threshold by marker genes (combine.t_locus_auto in the ab initio
+// combination, which has no intron hints): the BUSCO
 // completeness (compleasm in protein mode, lineage qc.busco_lineage) of the
 // ab initio gene sets and of every gene set of the threshold ladder of
 // COMBINE_GENESETS; choose_locus_threshold.py picks the highest threshold

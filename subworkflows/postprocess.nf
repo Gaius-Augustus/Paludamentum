@@ -79,7 +79,7 @@ def inChunkOrder(ch) {
 // The directory of the BUSCO lineage for compleasm and BUSCO (the cache
 // directory, params.qc.busco_download_path), with the lineage downloaded once
 // on the submitting host if it is not there yet. main.nf runs this once and
-// passes the directory to HC_COMBINED (combine.t_locus_busco) and POSTPROCESS,
+// passes the directory to HC_COMBINED (combine.t_locus_auto) and POSTPROCESS,
 // so that two downloads never write to the cache at the same time.
 workflow BUSCO_CACHE {
 

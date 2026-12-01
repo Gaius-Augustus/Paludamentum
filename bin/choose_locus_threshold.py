@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Choose the locus threshold of combine_genesets.py by marker genes
-(combine.t_locus_busco, LOCUS_THRESHOLD_BUSCO).
+(combine.t_locus_auto in the ab initio combination, which has no intron hints;
+LOCUS_THRESHOLD_BUSCO). Runs with intron hints use locus_threshold_introns.py.
 
 combine_genesets.py --t-locus-ladder writes the gene sets selected at the
 run's locus threshold and at lower thresholds. A locus whose best candidate

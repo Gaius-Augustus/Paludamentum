@@ -112,10 +112,10 @@ workflow {
     checkPostprocessParams(params)
     // The BUSCO lineage (qc.busco_lineage) and its directory, downloaded once: for the completeness of the
     // final annotation (POSTPROCESS) and for the locus threshold by marker genes (HC_COMBINED,
-    // combine.t_locus_busco)
+    // combine.t_locus_auto without intron hints)
     def BUSCO_LINEAGE = buscoLineage(params.qc?.busco_lineage)
     def busco_dir = (BUSCO_LINEAGE && (truthy(params.qc?.compleasm) || truthy(params.qc?.busco) ||
-                                       truthy(params.combine?.t_locus_busco))) ?
+                                       truthy(params.combine?.t_locus_auto))) ?
         BUSCO_CACHE(BUSCO_LINEAGE).dir : nextflow.Channel.empty()
     if( TABLE != 1 ) {
       log.info "Translation table: ${TABLE} (TD2 -G, Drusilla frame recoding, miniprot -T, Vipsania trained on the genome)"
@@ -325,9 +325,12 @@ workflow {
                           (params.combine.rescue_protein_introns != null ? params.combine.rescue_protein_introns : 0.5) : null,
         // the locus split ('cds' / 'span'); null when it does not apply
         clfSplitLoci: splitValue(params, true),
-        // the locus threshold by marker genes: the lower thresholds it may choose; null when it does not apply
-        clfTLocusBusco: (clfModel != null && truthy(params.combine?.t_locus_busco) && params.combine?.t_locus == null &&
-                         BUSCO_LINEAGE) ? (params.combine.t_locus_busco_ladder ?: '0.2,0.15,0.1,0.05').toString().replaceAll(/\s+/, '') : null,
+        // the locus threshold from the threshold ladder: the lower thresholds it may choose and how it chooses
+        // ('introns', or 'busco' in the ab initio combination); null when it does not apply
+        clfTLocusLadder: (clfModel != null && truthy(params.combine?.t_locus_auto) && params.combine?.t_locus == null &&
+                          (transcriptMode || MODE == 'proteins' || BUSCO_LINEAGE)) ?
+                         (params.combine.t_locus_ladder ?: '0.2,0.15,0.1,0.05,0.03,0.02,0.01').toString().replaceAll(/\s+/, '') : null,
+        clfTLocusBy: (transcriptMode || MODE == 'proteins') ? 'introns' : 'busco',
         clfTLocusBuscoTolerance: params.combine?.t_locus_busco_tolerance != null ? params.combine.t_locus_busco_tolerance : 1.0,
     ]
     def version = workflow.manifest.version ?: 'unknown'
@@ -388,7 +391,7 @@ workflow {
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           empty_file, empty_file, empty_file, empty_file,
           tib.gff, empty_file, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), false,
-          BUSCO_LINEAGE, busco_dir
+          BUSCO_LINEAGE, busco_dir, empty_file
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -419,7 +422,7 @@ workflow {
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           pe.proteindb, pe.scored_gff, pe.prot_traingff, pe.prot_hc_hints,
           tib.gff, tib_prot, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), true,
-          BUSCO_LINEAGE, busco_dir
+          BUSCO_LINEAGE, busco_dir, pe.prot_hints
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -549,7 +552,7 @@ workflow {
           runTiberius ? ab.gff : empty_file, runTiberius ? ab_prot : empty_file, params, true,
           runTiberius, !runTiberius,
           runTiberius ? nextflow.Channel.empty() : ab.gff, runTiberius ? nextflow.Channel.empty() : ab_prot, true,
-          BUSCO_LINEAGE, busco_dir
+          BUSCO_LINEAGE, busco_dir, pe.prot_hints
       )
 
       final_gff = hc.gff

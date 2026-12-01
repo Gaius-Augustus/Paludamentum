@@ -66,9 +66,10 @@ of P: the log-odds of a structure whose CDS chain lies in one full-length transc
 --chain-logit-full, those of a 'partial' structure by --chain-logit-partial (calibrated on H. sapiens).
 Threshold ladder (--t-locus-ladder T,T,...): the gene sets selected at the run's locus threshold and at each
 lower threshold of the list are written to --ladder-dir (t<T>.gff3, with ladder.tsv), so that the threshold can
-be chosen afterwards by the marker genes each set contains (Paludamentum: combine.t_locus_busco, compleasm in
-protein mode); the main output, the report and the settings keep the run's threshold. The run with the chosen
-threshold passes it as --t-locus with --t-locus-source busco, which the settings record as its source.
+be chosen afterwards (Paludamentum: combine.t_locus_auto, by the intron F1 against the intron hints of the run,
+without intron hints by BUSCO markers); the main output, the report and the settings keep the run's threshold.
+The run with the chosen threshold passes it as --t-locus with --t-locus-source introns or busco, which the
+settings record as its source.
 --min-locus, --iso-* and the RNA / protein rule switches have no effect in this mode; --tier-table is refused.
 The model was trained on the keep-all pools of 15 species with gffcompare labels (see conf/ in Paludamentum).
 

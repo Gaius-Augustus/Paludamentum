@@ -427,14 +427,21 @@ def methodsAbInitioCombined(Map ctx, Map run) {
                "${numText(run.minLocus)}${flag} was kept" + splitText(run) + '.')
 }
 
-// The locus threshold by marker genes (combine.t_locus_busco; run.clfTLocusBusco: the lower thresholds,
-// null when it does not apply) as a clause after the locus threshold.
+// The locus threshold from the threshold ladder (combine.t_locus_auto; run.clfTLocusLadder: the lower
+// thresholds, null when it does not apply; run.clfTLocusBy: 'introns' or 'busco') as a clause after the
+// locus threshold.
 def buscoThresholdText(Map run) {
-    return run.clfTLocusBusco != null ?
-        " or a lower threshold (${run.clfTLocusBusco.split(',').join(', ')}) chosen by BUSCO markers: the highest " +
-        "threshold whose gene set was at most ${run.clfTLocusBuscoTolerance} points less complete (compleasm, protein " +
-        "mode, lineage ${run.buscoLineage}) than the most complete *ab initio* gene set " +
-        '(`qc/locus_threshold_busco.tsv` gives the completeness of each gene set and the threshold of this run)' : ''
+    if( run.clfTLocusLadder == null ) return ''
+    def lower = run.clfTLocusLadder.split(',').join(', ')
+    return run.clfTLocusBy == 'busco' ?
+        " or a lower threshold (${lower}) chosen by BUSCO markers: the highest threshold whose gene set was at most " +
+        "${run.clfTLocusBuscoTolerance} points less complete (compleasm, protein mode, lineage ${run.buscoLineage}) " +
+        'than the most complete *ab initio* gene set (`qc/locus_threshold_busco.tsv` gives the completeness of each ' +
+        'gene set and the threshold of this run)' :
+        " or a lower threshold (${lower}) chosen by the intron hints: the one whose gene set's introns had the highest " +
+        'F1 against the RNA-Seq intron hints with at least two reads and the protein intron hints of the run ' +
+        '(`qc/locus_threshold.tsv` gives the intron recall, precision and F1 of each gene set and the threshold ' +
+        'of this run)'
 }
 
 // The locus split (combine.split_loci, run.clfSplitLoci 'cds' / 'span' / null) as a clause of the selection
