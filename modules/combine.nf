@@ -18,7 +18,11 @@ include { proteinsCommand } from '../lib_nf/functions.nf'
 // same string carries the protein rescue (--rescue-protein-cov C
 // --rescue-protein-introns F, from params.combine.rescue_protein_*): a locus
 // below the locus threshold is kept if a multi-exon candidate has a
-// full-length protein hit and protein hints for its introns, and the locus
+// full-length protein hit and protein hints for its introns, the DIAMOND
+// rescue (--rescue-diamond-cov C --rescue-diamond-taxa N --rescue-diamond-p P,
+// from params.combine.rescue_diamond_*): such a locus is also kept if a
+// candidate has a near full-length DIAMOND hit with hits in several taxa and a
+// minimum P, and the locus
 // split (--split-loci cds|span, from params.combine.split_loci): candidates
 // that share no CDS base with a selected gene become genes of their own. The
 // assembly statistics and the thresholds used are written to
@@ -48,7 +52,7 @@ include { proteinsCommand } from '../lib_nf/functions.nf'
 // without the option.
 process COMBINE_GENESETS {
   label 'container'
-  publishDir "${params.outdir}/intermediate${pubsub}", pattern: "{combined.gff3,combined.report.tsv,combined.settings.tsv,ladder/ladder.tsv}", mode: 'copy', overwrite: true
+  publishDir { "${params.outdir}/intermediate${pubsub}" }, pattern: "{combined.gff3,combined.report.tsv,combined.settings.tsv,ladder/ladder.tsv}", mode: 'copy', overwrite: true
 
   input:
     path tib_gff
@@ -83,7 +87,9 @@ process COMBINE_GENESETS {
     // further classifier options as one string: --unknown-clade, --t-locus X, --t-iso Y (may be empty)
     val  clf_opts
     // --fragmented-l50 N --t-locus-fragmented T (fragmented-assembly threshold) and
-    // --rescue-protein-cov C --rescue-protein-introns F (protein rescue), each only where it applies, and
+    // --rescue-protein-cov C --rescue-protein-introns F (protein rescue),
+    // --rescue-diamond-cov C --rescue-diamond-taxa N --rescue-diamond-p P (DIAMOND rescue) and
+    // --rescue-rna-introns N --rescue-rna-cov C --rescue-rna-p P (RNA-Seq rescue), each only where it applies, and
     // --split-loci cds|span|none (locus split, every mode; 'none' when combine.split_loci is null: the script splits by default),
     // and in the first run of combine.t_locus_auto --t-locus-ladder T,T,... --ladder-dir ladder
     val  frag_opts
@@ -154,6 +160,9 @@ process COMBINE_GENESETS {
 // highest F1 against the intron hints of the run: the RNA-Seq / Iso-Seq hints of
 // BAM2HINTS with mult >= 2 and the protein hints of ALN2HINTS (miniprot). Empty
 // placeholders are left out; without any hint the run's threshold stays.
+// rule 'precision' (combine.t_locus_rule, the default) takes instead the lowest
+// threshold whose intron precision against the hints is at most max_drop points
+// (combine.t_locus_precision_drop) below that at the run's threshold.
 process LOCUS_THRESHOLD_INTRONS {
   label 'container'
   publishDir "${params.outdir}/qc", pattern: 'locus_threshold.tsv', mode: 'copy', overwrite: true
@@ -162,6 +171,8 @@ process LOCUS_THRESHOLD_INTRONS {
     path ladder, stageAs: 'ladder/*'          // t<T>.gff3 and ladder.tsv
     path introns, stageAs: 'introns/?/*'      // the intron hints per read type, or the empty placeholder
     path prot_hints, stageAs: 'protein_hints/*'
+    val  rule                                 // 'precision' or 'f1'
+    val  max_drop                             // rule precision: accepted loss of intron precision in points
 
   output:
     path "locus_threshold.tsv", emit: tsv
@@ -178,7 +189,7 @@ process LOCUS_THRESHOLD_INTRONS {
       if [ -s "\$f" ]; then prot="\$prot \$f"; fi
   done
   locus_threshold_introns.py --ladder ladder/ladder.tsv \${rna:+--introns\$rna} \${prot:+--protein-introns\$prot} \\
-      --out locus_threshold.tsv > t_locus.txt
+      --rule ${rule} --max-precision-drop ${max_drop} --out locus_threshold.tsv > t_locus.txt
   """
 
   stub:

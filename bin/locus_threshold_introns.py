@@ -19,6 +19,19 @@ alignments, --protein-introns; all of them). An intron is matched by sequence,
 first and last base. Without any hint the run's threshold (the first of the
 ladder) stays.
 
+--rule precision chooses differently: the lowest threshold whose intron
+precision against all hints is at most --max-precision-drop points (0.5) below
+the precision at the run's threshold. The F1 rule goes to the lowest threshold
+wherever the recall against the hints is low, as every added gene raises it;
+the precision rule stops when the genes that a lower threshold adds have clearly
+worse supported introns than the genes already selected. Benchmark of the
+classifier's training clades (Dec 2026, 37 species of vertebrates, insects,
+plants, fungi, diatoms and green algae, reference annotations, every gene set
+of the ladder evaluated): the F1 rule chose 0.01 in 36 species and lowered the
+gene-level F1 by 6.5 points on average (genes +30%); the precision rule with
+0.5 points chose 0.1 to 0.2 in 34 species, gene F1 -0.6, gene sensitivity +1.0,
+genes +4.7%; in runs without Tiberius 0.2 in 28 of 37 species, gene F1 -0.2.
+
 Protist benchmark (Nov 2026, 33 Paludamentum runs on 8 protist genomes, every
 gene set of the ladder 0.225 to 0.05 evaluated against held-out RNA-Seq and the
 reference genes it confirms): this rule chose 0.05 in nearly every run and
@@ -104,6 +117,11 @@ def choose(f1: dict[float, float]) -> float:
     return max(f1, key=lambda t: (f1[t], t))
 
 
+def choose_precision(precision: dict[float, float], run_t: float, max_drop: float) -> float:
+    """the lowest threshold whose precision is at most max_drop (a fraction) below that at the run's threshold"""
+    return min(t for t, pr in precision.items() if precision[run_t] - pr <= max_drop + 1e-12)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ladder", required=True, metavar="ladder.tsv",
@@ -113,8 +131,15 @@ def main() -> None:
     ap.add_argument("--protein-introns", nargs="*", default=[], metavar="GFF",
                     help="protein intron hints (aln2hints of the miniprot alignments)")
     ap.add_argument("--min-mult", type=int, default=2, help="minimum mult of an RNA-Seq intron hint [2]")
+    ap.add_argument("--rule", choices=("f1", "precision"), default="f1",
+                    help="f1: the threshold with the highest intron F1; precision: the lowest threshold whose intron "
+                         "precision is at most --max-precision-drop points below that at the run's threshold [f1]")
+    ap.add_argument("--max-precision-drop", type=float, default=0.5, metavar="POINTS",
+                    help="--rule precision: accepted loss of intron precision in percentage points [0.5]")
     ap.add_argument("--out", help="TSV with the intron recall, precision and F1 of every gene set and the choice")
     a = ap.parse_args()
+    if a.max_precision_drop < 0:
+        sys.exit("--max-precision-drop must be >= 0")
 
     base = os.path.dirname(os.path.abspath(a.ladder))
     with open(a.ladder) as fh:
@@ -124,14 +149,20 @@ def main() -> None:
     rna = hint_introns(a.introns, a.min_mult)
     prot = hint_introns(a.protein_introns, 0)
     hints = rna | prot
-    rows, f1 = [], {}
+    rows, f1, precision = [], {}, {}
     for r in ladder:
         t = float(r["t_locus"])
         pred = gene_set_introns(os.path.join(base, r["file"]))
         v = prf(pred, rna) + prf(pred, prot) + prf(pred, hints)
         rows.append((t, r["genes"], r["transcripts"], len(pred), v))
         f1[t] = v[8]
-    if hints:
+        precision[t] = v[7]
+    if hints and a.rule == "precision":
+        chosen = choose_precision(precision, rows[0][0], a.max_precision_drop / 100)
+        why = (f"lowest threshold with an intron precision at most {a.max_precision_drop:g} points below that at "
+               f"{rows[0][0]:g}, against {len(rna)} RNA-Seq and {len(prot)} protein intron hints "
+               f"({100 * precision[chosen]:.2f}%; {100 * precision[rows[0][0]]:.2f}% at {rows[0][0]:g})")
+    elif hints:
         chosen = choose(f1)
         why = (f"highest intron F1 against {len(rna)} RNA-Seq and {len(prot)} protein intron hints "
                f"({f1[chosen]:.4f}; {f1[rows[0][0]]:.4f} at {rows[0][0]:g})")

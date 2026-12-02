@@ -265,8 +265,12 @@ workflow HC_COMBINED {
     def frag_opts = fragmentedOpts(params_map, clfParam && transcripts && tiberius)
     // protein rescue (combine.rescue_protein_cov / rescue_protein_introns): a locus below the locus
     // threshold is kept if a multi-exon candidate has a full-length protein hit and protein hints for
-    // its introns; with the same classifier only, the one this was measured with
-    def rescue_opts = rescueOpts(params_map, clfParam && transcripts && tiberius)
+    // its introns, and DIAMOND rescue (combine.rescue_diamond_cov / _taxa / _p): also kept if a candidate
+    // has a best DIAMOND hit covering both sequences, hits in several taxa and a minimum P, and RNA-Seq
+    // rescue (combine.rescue_rna_introns / _cov / _p): also kept if a candidate has several introns, all
+    // supported by RNA-Seq, a covered CDS and a minimum P; with the classifier in the modes with
+    // transcripts, with or without Tiberius (measured with Tiberius only)
+    def rescue_opts = rescueOpts(params_map, clfParam && transcripts)
     // locus split (combine.split_loci): candidates that share no CDS base with a selected gene become
     // genes of their own instead of its isoforms; in every mode, with the classifier or the tier rules
     def split_opts = splitOpts(params_map, true)
@@ -302,7 +306,9 @@ workflow HC_COMBINED {
             "${sel_opts} --t-locus-ladder ${ladder} --ladder-dir ladder".trim(), '/locus_threshold')
         def source = byIntrons ? 'introns' : 'busco'
         def chosen = byIntrons ?
-            LOCUS_THRESHOLD_INTRONS(first.ladder, intron_hints, prot_hints) :
+            LOCUS_THRESHOLD_INTRONS(first.ladder, intron_hints, prot_hints,
+                                    (c.t_locus_rule ?: 'precision').toString(),
+                                    c.t_locus_precision_drop != null ? c.t_locus_precision_drop : 0.5) :
             LOCUS_THRESHOLD_BUSCO(first.ladder, tib_gff, vip_gff_ch, CH_GENOME, busco_lineage, busco_dir, tolerance)
         def auto_opts = chosen.t_locus.map { f -> [clf_opts, "--t-locus ${f.text.trim()} --t-locus-source ${source}"].findAll().join(' ') }
         combined = COMBINE_GENESETS(

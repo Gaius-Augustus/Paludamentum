@@ -70,7 +70,7 @@ the model table in the Vipsania README). In an evidence mode, leave
 Vipsania (fine-tuned by default) is then the only *ab initio* gene set, and
 the combined HC step selects among Vipsania, TD2 and Drusilla with the
 classifier trained for runs without Tiberius (`combine.classifier_vipsania`,
-thresholds 0.225 / 0.30). Transcript evidence is required: mode `proteins`
+thresholds 0.225 / 0.25). Transcript evidence is required: mode `proteins`
 without a Tiberius model stops with an error. See the
 [README](../README.md#species-without-a-tiberius-model).
 

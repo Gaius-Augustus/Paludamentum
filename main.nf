@@ -319,10 +319,21 @@ workflow {
         clfTLocusFragmented: fragmentedOpts(params, clfModel != null && transcriptMode && runTiberius) ?
                              params.combine.t_locus_fragmented : null,
         // the protein rescue of loci below the locus threshold; null when it does not apply
-        clfRescueCov: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
+        clfRescueCov: rescueOpts(params, clfModel != null && transcriptMode) ?
                       params.combine.rescue_protein_cov : null,
-        clfRescueIntrons: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
+        clfRescueIntrons: rescueOpts(params, clfModel != null && transcriptMode) &&
+                          params.combine.rescue_protein_cov != null ?
                           (params.combine.rescue_protein_introns != null ? params.combine.rescue_protein_introns : 0.5) : null,
+        // the DIAMOND rescue of loci below the locus threshold (same scope); null when it does not apply
+        clfRescueDiamondCov: rescueOpts(params, clfModel != null && transcriptMode) ?
+                             params.combine.rescue_diamond_cov : null,
+        clfRescueDiamondTaxa: params.combine?.rescue_diamond_taxa != null ? params.combine.rescue_diamond_taxa : 3,
+        clfRescueDiamondP: params.combine?.rescue_diamond_p != null ? params.combine.rescue_diamond_p : 0.15,
+        // the RNA-Seq rescue of loci below the locus threshold (same scope); null when it does not apply
+        clfRescueRnaIntrons: rescueOpts(params, clfModel != null && transcriptMode) ?
+                             params.combine.rescue_rna_introns : null,
+        clfRescueRnaCov: params.combine?.rescue_rna_cov != null ? params.combine.rescue_rna_cov : 1.0,
+        clfRescueRnaP: params.combine?.rescue_rna_p != null ? params.combine.rescue_rna_p : 0.10,
         // the locus split ('cds' / 'span'); null when it does not apply
         clfSplitLoci: splitValue(params, true),
         // the locus threshold from the threshold ladder: the lower thresholds it may choose and how it chooses
@@ -331,6 +342,8 @@ workflow {
                           (transcriptMode || MODE == 'proteins' || BUSCO_LINEAGE)) ?
                          (params.combine.t_locus_ladder ?: '0.2,0.15,0.1,0.05,0.03,0.02,0.01').toString().replaceAll(/\s+/, '') : null,
         clfTLocusBy: (transcriptMode || MODE == 'proteins') ? 'introns' : 'busco',
+        clfTLocusRule: (params.combine?.t_locus_rule ?: 'precision').toString(),
+        clfTLocusPrecisionDrop: params.combine?.t_locus_precision_drop != null ? params.combine.t_locus_precision_drop : 0.5,
         clfTLocusBuscoTolerance: params.combine?.t_locus_busco_tolerance != null ? params.combine.t_locus_busco_tolerance : 1.0,
     ]
     def version = workflow.manifest.version ?: 'unknown'

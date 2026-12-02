@@ -228,11 +228,11 @@ def test_abinitio_model_without_any_evidence(synth):
 
 def test_vipsania_model_without_tiberius_set(synth):
     """Evidence modes without a Tiberius model: the Tiberius slot and its DIAMOND table are empty files; the
-    model trained without Tiberius selects among Vipsania, Drusilla and TD2 at 0.225 / 0.30, also for a clade
+    model trained without Tiberius selects among Vipsania, Drusilla and TD2 at 0.225 / 0.25, also for a clade
     outside the HC table (--unknown-clade)."""
     clf = cg.load_classifier(str(MODEL_VIPSANIA))
     assert clf["features"] == cg.load_classifier(str(MODEL))["features"]
-    assert (clf["t_locus"], clf["t_iso"], clf["t_locus_unknown_clade"]) == (0.225, 0.3, 0.225)
+    assert (clf["t_locus"], clf["t_iso"], clf["t_locus_unknown_clade"]) == (0.225, 0.25, 0.225)
     (synth / "none.gtf").write_text("")
     (synth / "none.tsv").write_text("")
     out, rep = synth / "vip.gtf", synth / "vip.report.tsv"
@@ -243,7 +243,7 @@ def test_vipsania_model_without_tiberius_set(synth):
     r = subprocess.run(cmd, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert "input transcripts with CDS: tiberius=0, vipsania=2, drusilla=1, td2=1" in r.stderr
-    assert "t_locus=0.225 t_iso=0.3 unknown_clade=True" in r.stderr
+    assert "t_locus=0.225 t_iso=0.25 unknown_clade=True" in r.stderr
     with open(rep) as fh:
         rows = {row["member_ids"].split(",")[0].split(":")[1]: row for row in csv.DictReader(fh, delimiter="\t")}
     assert set(rows) == {"vA", "vD"}      # the Tiberius-only structures tB and tC are gone
@@ -379,20 +379,25 @@ def read_settings(path: Path) -> dict:
 FRAG = ("--fragmented-l50", "5", "--t-locus-fragmented", "0.1")
 
 
+def genes(kept: set) -> set:
+    """gene IDs of the kept transcript IDs (the model's isoform threshold 0.25 also keeps an isoform of g1)"""
+    return {t.rsplit(".t", 1)[0] for t in kept}
+
+
 def test_fragmented_assembly_lowers_the_locus_threshold(synth):
     """20 sequences of equal length: L50 10 > 5. The synth loci have P 0.68 (tA), 0.20 (tC), 0.18 (vD): the
     model's 0.25 keeps one locus, 0.10 keeps all three."""
     write_fasta(synth / "frag.fa", [("chr1", 1000)] + [(f"s{i}", 1000) for i in range(19)])
     _, kept0, _ = combine(synth, "base", "--classifier", str(MODEL))
-    assert len(kept0) == 1
+    assert len(genes(kept0)) == 1
     rows, kept, err = combine(synth, "frag", "--classifier", str(MODEL), "--genome", str(synth / "frag.fa"), *FRAG,
                               "--settings", str(synth / "frag.settings.tsv"))
-    assert len(kept) == 3 and rows["tC"]["kept"] == "1" and rows["vD"]["kept"] == "1"
+    assert len(genes(kept)) == 3 and rows["tC"]["kept"] == "1" and rows["vD"]["kept"] == "1"
     assert "t_locus=0.1 " in err and "L50 10" in err and "fragmented (L50 > 5)" in err
     s = read_settings(synth / "frag.settings.tsv")
     assert s == {"selection": "classifier", "assembly_sequences": "20", "assembly_length": "20000",
                  "assembly_n50": "1000", "assembly_l50": "10", "fragmented_l50": "5", "fragmented": "1",
-                 "t_locus": "0.1", "t_locus_source": "fragmented_assembly", "t_iso": "0.3",
+                 "t_locus": "0.1", "t_locus_source": "fragmented_assembly", "t_iso": "0.25",
                  "rescue_protein_cov": "", "rescue_protein_introns": "", "rescued_loci": "0",
                  "split_loci": "cds", "split_genes": "0"}
 
@@ -401,7 +406,7 @@ def test_fragmented_threshold_also_for_unknown_clade_and_gz_genome(synth):
     write_fasta(synth / "frag.fa.gz", [(f"s{i}", 1000) for i in range(20)])
     _, kept, _ = combine(synth, "unk", "--classifier", str(MODEL), "--unknown-clade",
                          "--genome", str(synth / "frag.fa.gz"), *FRAG, "--settings", str(synth / "u.tsv"))
-    assert len(kept) == 3
+    assert len(genes(kept)) == 3
     assert read_settings(synth / "u.tsv")["t_locus_source"] == "fragmented_assembly"
 
 
@@ -410,7 +415,7 @@ def test_contiguous_assembly_keeps_the_model_threshold(synth):
     write_fasta(synth / "contig.fa", [("chr1", 20000)] + [(f"s{i}", 100) for i in range(10)])
     _, kept, err = combine(synth, "contig", "--classifier", str(MODEL), "--genome", str(synth / "contig.fa"), *FRAG,
                            "--settings", str(synth / "c.tsv"))
-    assert len(kept) == 1 and "fragmented (" not in err and "L50 1," in err
+    assert len(genes(kept)) == 1 and "fragmented (" not in err and "L50 1," in err
     s = read_settings(synth / "c.tsv")
     assert (s["fragmented"], s["t_locus"], s["t_locus_source"], s["assembly_l50"]) == ("0", "0.25", "model", "1")
     write_fasta(synth / "edge.fa", [(f"s{i}", 1000) for i in range(10)])       # L50 5
@@ -424,7 +429,7 @@ def test_t_locus_overrides_the_fragmented_threshold(synth):
     write_fasta(synth / "frag.fa", [(f"s{i}", 1000) for i in range(20)])
     _, kept, _ = combine(synth, "ov", "--classifier", str(MODEL), "--genome", str(synth / "frag.fa"), *FRAG,
                          "--t-locus", "0.5", "--settings", str(synth / "o.tsv"))
-    assert len(kept) == 1
+    assert len(genes(kept)) == 1
     s = read_settings(synth / "o.tsv")
     assert (s["t_locus"], s["t_locus_source"], s["fragmented"]) == ("0.5", "t_locus", "1")
 
@@ -439,7 +444,8 @@ def test_ladder_thresholds_start_at_the_runs_threshold():
 
 def test_ladder_writes_one_gene_set_per_threshold_and_keeps_the_runs_selection(synth):
     """P of the synth loci: 0.68 (tA), 0.20 (tC), 0.18 (vD). The model's 0.25 keeps one locus, 0.19 two,
-    0.1 all three; 0.3 is above the run's threshold and 0.25 is the run's own."""
+    0.1 all three; 0.3 is above the run's threshold and 0.25 is the run's own. The model's isoform threshold
+    0.25 also keeps the isoform tB of tA's gene, so the transcripts are one more than the genes at 0.25 / 0.19 / 0.1."""
     combine(synth, "base", "--classifier", str(MODEL), "--settings", str(synth / "base.tsv"))
     ladder = synth / "lad"
     _, _, err = combine(synth, "lad", "--classifier", str(MODEL), "--t-locus-ladder", "0.19,0.1,0.3,0.25",
@@ -448,19 +454,23 @@ def test_ladder_writes_one_gene_set_per_threshold_and_keeps_the_runs_selection(s
         assert (synth / f"lad{ext}").read_text() == (synth / f"base{ext}").read_text()
     assert read_settings(synth / "lad.tsv") == read_settings(synth / "base.tsv")
     rows = (ladder / "ladder.tsv").read_text().splitlines()
-    assert rows == ["t_locus\tgenes\ttranscripts\tfile", "0.25\t1\t1\tt0.25.gff3",
-                    "0.19\t2\t2\tt0.19.gff3", "0.1\t3\t3\tt0.1.gff3"]
+    assert rows == ["t_locus\tgenes\ttranscripts\tfile", "0.25\t1\t2\tt0.25.gff3",
+                    "0.19\t2\t3\tt0.19.gff3", "0.1\t3\t4\tt0.1.gff3"]
     for name, n in (("t0.25.gff3", 1), ("t0.19.gff3", 2), ("t0.1.gff3", 3)):
         lines = (ladder / name).read_text().splitlines()
         assert lines[0] == "##gff-version 3"
         assert sum(line.split("\t")[2] == "gene" for line in lines[1:]) == n
-    assert "ladder: t_locus 0.19: 2 genes, 2 transcripts" in err
+    assert "ladder: t_locus 0.19: 2 genes, 3 transcripts" in err
+    # the extra transcript is the isoform tB (P between 0.25 and 0.30): with the old isoform threshold it is gone
+    _, kept, _ = combine(synth, "iso30", "--classifier", str(MODEL), "--t-iso", "0.3")
+    assert kept == {"g1.t1"}
 
 
 def test_t_locus_source_is_recorded_and_both_options_need_their_counterparts(synth):
     _, kept, _ = combine(synth, "src", "--classifier", str(MODEL), "--t-locus", "0.1", "--t-locus-source", "busco",
                          "--settings", str(synth / "src.tsv"))
-    assert len(kept) == 3
+    assert len(kept) == 4 and genes(kept) == {"g1", "g2", "g3"}      # tB is kept as an isoform at t_iso 0.25
+    assert len(combine(synth, "src30", "--classifier", str(MODEL), "--t-locus", "0.1", "--t-iso", "0.3")[1]) == 3
     s = read_settings(synth / "src.tsv")
     assert (s["t_locus"], s["t_locus_source"]) == ("0.1", "busco")
     r = combine(synth, "nolad", "--t-locus-ladder", "0.1", check=False)
@@ -661,6 +671,225 @@ def test_rescue_does_nothing_for_an_open_locus_or_without_the_classifier(synth, 
     rows, _, err = combine(synth, "rules", *rescue_inputs, *RESCUE, "--settings", str(synth / "rules.tsv"))
     assert all(r["reason"] != "primary_protein_rescue" for r in rows.values())
     assert "rescue_protein_cov" not in read_settings(synth / "rules.tsv") and "classifier:" not in err
+
+
+# ---------------------------------------------------------------- DIAMOND rescue
+
+def _d(ix, n_exons=2, qcov=0.9, tcov=0.9, taxa=3):
+    s = _s(ix, ["tiberius"], n_exons)
+    s.update({"dmd_qcov": qcov, "dmd_tcov": tcov, "dmd_n_taxa": taxa})
+    return s
+
+
+def test_diamond_rescuable_thresholds_are_inclusive_and_single_exons_qualify():
+    assert cg.diamond_rescuable(_d(0), 0.15, 0.9, 3, 0.15)
+    assert cg.diamond_rescuable(_d(0, n_exons=1), 0.15, 0.9, 3, 0.15)                  # no intron condition
+    assert not cg.diamond_rescuable(_d(0, qcov=0.89), 0.5, 0.9, 3, 0.15)
+    assert not cg.diamond_rescuable(_d(0, tcov=0.89), 0.5, 0.9, 3, 0.15)
+    assert not cg.diamond_rescuable(_d(0, taxa=2), 0.5, 0.9, 3, 0.15)
+    assert not cg.diamond_rescuable(_d(0), 0.149, 0.9, 3, 0.15)                         # P below the floor
+    assert cg.diamond_rescuable(_d(0, qcov=0.0, tcov=0.0, taxa=0), 0.0, 0.0, 0, 0.0)  # 0 is a value, not missing
+
+
+@pytest.mark.parametrize("key", ["dmd_qcov", "dmd_tcov", "dmd_n_taxa"])
+@pytest.mark.parametrize("missing", ["", None, "absent"])
+def test_diamond_rescuable_missing_evidence_never_qualifies(key, missing):
+    s = _d(0)
+    if missing == "absent":
+        del s[key]
+    else:
+        s[key] = missing
+    assert not cg.diamond_rescuable(s, 0.9, 0.0, 0, 0.0)
+
+
+def test_selection_diamond_rescue_reason_and_best_ranked_of_both_kinds():
+    S = [_s(0, ["tiberius"]), _s(1, ["vipsania"]), _s(2, ["td2"])]
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "protein", 2: "diamond"})
+    assert (S[2]["rank"], S[2]["keep"], S[2]["why"]) == (1, True, "primary_diamond_rescue")   # higher P than 1
+    assert S[0]["why"] == S[1]["why"] == "isoform_rejected"
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.15, 0.10], 0.25, 0.3, set(), rescuable={1: "protein", 2: "diamond"})
+    assert (S[1]["rank"], S[1]["why"]) == (1, "primary_protein_rescue")
+    # a plain set (the protein rescue alone) keeps its reason
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={2})
+    assert S[2]["why"] == "primary_protein_rescue"
+    # with the split
+    T = [_seg(0, 100, 200), _seg(1, 1000, 1100)]
+    cg.classifier_select(T, {0: T[:]}, [0.5, 0.2], 0.25, 0.3, set(), rescuable={1: "diamond"}, split="cds")
+    assert (T[0]["why"], T[1]["why"], T[1]["sub"]) == ("primary", "primary_diamond_rescue", 1)
+
+
+def test_diamond_rescue_end_to_end(synth):
+    """vD (two CDS exons) has full-length hits in three taxa and no protein hints; tC (single exon) one taxon."""
+    dmd = write_diamond(synth / "vip.dmd.tsv", [("vD", f"sp{k}_P1", 1, 270, 1, 280, 280, 290) for k in (1, 2, 3)])
+    dmd_t = write_diamond(synth / "tib.dmd.tsv", [("tC", "sp1_P2", 1, 200, 1, 200, 200, 200)])
+    base = ("--classifier", str(MODEL), "--t-locus", "0.99", "--diamond-vipsania", str(dmd),
+            "--diamond-tiberius", str(dmd_t), "--diamond-format", "full")
+    rows, kept, err = combine(synth, "off", *base, *RESCUE, "--settings", str(synth / "off.tsv"))
+    assert not kept and "rescue_diamond_cov" not in read_settings(synth / "off.tsv")
+    assert "rescue_diamond" not in err and "primary_diamond_rescue" not in err
+    on = ("--rescue-diamond-cov", "0.9", "--rescue-diamond-p", "0")
+    rows, kept, err = combine(synth, "on", *base, *RESCUE, *on, "--settings", str(synth / "on.tsv"))
+    assert rows["vD"]["reason"] == "primary_diamond_rescue" and len(kept) == 1
+    s = read_settings(synth / "on.tsv")
+    assert (s["rescue_diamond_cov"], s["rescue_diamond_taxa"], s["rescue_diamond_p"], s["rescued_loci_diamond"],
+            s["rescued_loci"]) == ("0.9", "3", "0.0", "1", "0")
+    assert "rescue_diamond_cov=0.9 rescue_diamond_taxa=3 rescue_diamond_p=0.0" in err
+    assert "primary_diamond_rescue: 1" in err
+    # four taxa required: nothing; one taxon: tC (single exon) as well
+    assert not combine(synth, "t4", *base, *on, "--rescue-diamond-taxa", "4")[1]
+    rows, kept, _ = combine(synth, "t1", *base, *on, "--rescue-diamond-taxa", "1")
+    assert rows["tC"]["reason"] == rows["vD"]["reason"] == "primary_diamond_rescue" and len(kept) == 2
+    # the P floor: no candidate reaches P >= 1
+    assert not combine(synth, "p1", *base, "--rescue-diamond-cov", "0.9", "--rescue-diamond-p", "1.0")[1]
+
+
+# ---------------------------------------------------------------- RNA-Seq rescue
+
+def _n(ix, n_exons=3, frac=1.0, cov=1.0):
+    s = _s(ix, ["tiberius"], n_exons)
+    s.update({"rna_frac": frac, "rna_cov": cov})
+    return s
+
+
+def test_rna_rescuable_thresholds_are_inclusive():
+    assert cg.rna_rescuable(_n(0), 0.10, 2, 1.0, 0.10)
+    assert cg.rna_rescuable(_n(0, n_exons=2), 0.10, 1, 1.0, 0.10)               # exactly N introns
+    assert not cg.rna_rescuable(_n(0, n_exons=2), 0.10, 2, 1.0, 0.10)           # one intron too few
+    assert not cg.rna_rescuable(_n(0, n_exons=1), 0.5, 1, 0.0, 0.0)             # single exon: no intron at all
+    assert cg.rna_rescuable(_n(0, cov=0.9), 0.10, 2, 0.9, 0.10)
+    assert not cg.rna_rescuable(_n(0, cov=0.89), 0.10, 2, 0.9, 0.10)
+    assert not cg.rna_rescuable(_n(0, frac=0.99), 0.5, 2, 0.0, 0.0)             # every intron must be supported
+    assert not cg.rna_rescuable(_n(0, frac=0.5), 0.5, 2, 0.0, 0.0)
+    assert not cg.rna_rescuable(_n(0), 0.099, 2, 1.0, 0.10)                      # P below the floor
+    assert cg.rna_rescuable(_n(0), 0.10, 2, 1.0, 0.10)
+    assert cg.rna_rescuable(_n(0, cov=0.0), 0.0, 2, 0.0, 0.0)                    # 0 is a value, not missing
+    assert cg.rna_rescuable(_n(0, n_exons=2), 0.0, 0, 0.0, 0.0)                  # N = 0 still needs rna_frac 1
+
+
+@pytest.mark.parametrize("key", ["rna_frac", "rna_cov"])
+@pytest.mark.parametrize("missing", ["", None, "absent"])
+def test_rna_rescuable_missing_evidence_never_qualifies(key, missing):
+    s = _n(0)
+    if missing == "absent":
+        del s[key]
+    else:
+        s[key] = missing
+    assert not cg.rna_rescuable(s, 0.9, 2, 0.0, 0.0)
+
+
+def test_selection_rna_rescue_reason_and_precedence_of_earlier_kinds():
+    S = [_s(0, ["tiberius"]), _s(1, ["vipsania"]), _s(2, ["td2"])]
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "rna"})
+    assert (S[1]["rank"], S[1]["keep"], S[1]["why"]) == (1, True, "primary_rna_rescue")
+    assert S[0]["why"] == S[2]["why"] == "isoform_rejected"
+    # the best ranked of the kinds wins and gives its reason
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "protein", 2: "rna"})
+    assert (S[2]["rank"], S[2]["why"]) == (1, "primary_rna_rescue")
+    # an open locus keeps primary
+    cg.classifier_select(S, {0: S[:]}, [0.6, 0.1, 0.1], 0.25, 0.3, set(), rescuable={0: "rna"})
+    assert S[0]["why"] == "primary"
+
+
+# end to end on vD (Vipsania alone, CDS 5001-5300 and 5401-5900, intron 5301-5400); --t-locus 0.99 puts every
+# locus below the threshold. The RNA-Seq evidence: the intron with mult 5 and read depth over the whole CDS.
+
+RNA = ("--rescue-rna-introns", "1", "--rescue-rna-p", "0")
+
+
+def write_rna(synth: Path, name: str = "rna", intron=(5301, 5400), depth=((5001, 5300), (5401, 5900))):
+    hints = synth / f"{name}.hints.gff"
+    hints.write_text(f"chr1\tb2h\tintron\t{intron[0]}\t{intron[1]}\t5\t+\t.\tmult=5;pri=4;src=E\n")
+    cov = synth / f"{name}.cov.bg"
+    cov.write_text("".join(f"chr1\t{a - 1}\t{b}\t10\n" for a, b in depth))      # bedGraph: 0-based, half open
+    return ("--introns", str(hints), "--coverage", str(cov))
+
+
+def test_rna_rescue_keeps_a_locus_below_the_threshold_end_to_end(synth):
+    ev = write_rna(synth)
+    base = ("--classifier", str(MODEL), "--t-locus", "0.99", *ev)
+    rows, kept, err = combine(synth, "off", *base, "--settings", str(synth / "off.tsv"))
+    assert not kept and all(r["reason"] == "locus_below_min" for r in rows.values())      # off by default
+    s = read_settings(synth / "off.tsv")
+    assert not any(k.startswith("rescue_rna") or k == "rescued_loci_rna" for k in s)
+    assert "rescue_rna" not in err and "primary_rna_rescue" not in err
+
+    rows, kept, err = combine(synth, "on", *base, *RNA, "--settings", str(synth / "on.tsv"))
+    assert rows["vD"]["reason"] == "primary_rna_rescue" and rows["vD"]["kept"] == "1" and len(kept) == 1
+    assert {r["reason"] for k, r in rows.items() if k != "vD"} == {"locus_below_min"}        # tC: single exon
+    gtf = (synth / "on.gtf").read_text()
+    assert "5001" in gtf and "5900" in gtf and "1001" not in gtf and "3001" not in gtf
+    s = read_settings(synth / "on.tsv")
+    assert (s["rescue_rna_introns"], s["rescue_rna_cov"], s["rescue_rna_p"], s["rescued_loci_rna"]) == (
+        "1", "1.0", "0.0", "1")                                      # cov default 1.0
+    assert s["rescued_loci"] == "0" and s["t_locus"] == "0.99" and s["selection"] == "classifier"
+    assert "rescue_rna_introns=1 rescue_rna_cov=1.0 rescue_rna_p=0.0" in err
+    assert "primary_rna_rescue: 1" in err and "locus_below_min: 3" in err
+
+
+def test_rna_rescue_needs_introns_all_supported_and_coverage(synth):
+    base = ("--classifier", str(MODEL), "--t-locus", "0.99")
+
+    def run(name, ev, *opts):
+        return combine(synth, name, *base, *ev, *(opts or RNA))[1]
+    ev = write_rna(synth, "ok")
+    assert len(run("ok", ev)) == 1
+    # too few introns: vD has one
+    assert not run("n2", ev, "--rescue-rna-introns", "2", "--rescue-rna-p", "0")
+    # a hint of another intron: the intron of vD is not supported (rna_frac 0)
+    assert not run("oh", write_rna(synth, "oh", intron=(5302, 5399)))
+    # a gap in the read depth: cov < 1 rejects, a lower --rescue-rna-cov accepts
+    gap = write_rna(synth, "gap", depth=((5001, 5300), (5401, 5850)))
+    assert not run("gap", gap)
+    assert len(run("gap9", gap, *RNA, "--rescue-rna-cov", "0.9")) == 1
+    # no coverage track or no hints: missing evidence never qualifies
+    assert not run("nocov", ev[:2])
+    assert not run("nohint", ev[2:])
+    assert not run("none", ())
+    # the P floor: no candidate reaches P >= 1
+    assert not run("p1", ev, "--rescue-rna-introns", "1", "--rescue-rna-p", "1.0")
+    # --rescue-rna-introns alone: the P floor defaults to 0.10 (reported in the settings)
+    combine(synth, "def", *base, *ev, "--rescue-rna-introns", "1", "--settings", str(synth / "def.tsv"))
+    s = read_settings(synth / "def.tsv")
+    assert (s["rescue_rna_cov"], s["rescue_rna_p"]) == ("1.0", "0.1")
+
+
+def test_rna_rescue_does_nothing_for_an_open_locus_or_without_the_classifier(synth):
+    ev = write_rna(synth)
+    rows, _, err = combine(synth, "open", "--classifier", str(MODEL), *ev, *RNA, "--settings", str(synth / "open.tsv"))
+    assert rows["tA"]["reason"] == "primary"
+    n = sum(r["reason"] == "primary_rna_rescue" for r in rows.values())
+    assert read_settings(synth / "open.tsv")["rescued_loci_rna"] == str(n) and f"primary_rna_rescue: {n}" in err
+    rows, _, err = combine(synth, "rules", *ev, *RNA, "--settings", str(synth / "rules.tsv"))
+    assert all(r["reason"] != "primary_rna_rescue" for r in rows.values())
+    assert "rescue_rna_introns" not in read_settings(synth / "rules.tsv") and "classifier:" not in err
+
+
+def test_rna_rescue_loses_to_the_protein_and_diamond_rescues_on_the_same_candidate(synth):
+    ev = write_rna(synth)
+    base = ("--classifier", str(MODEL), "--t-locus", "0.99", *ev, *RNA)
+    protein = ("--diamond-vipsania", str(write_diamond(synth / "p.tsv", [("vD", "sp1_P1", 1, 270, 1, 280, 280, 290)])),
+               "--diamond-format", "full", "--protein-hints", str(write_hints(synth / "hc.gff", [(5301, 5400)])))
+    rows, kept, _ = combine(synth, "prot", *base, *protein, *RESCUE, "--settings", str(synth / "prot.tsv"))
+    assert rows["vD"]["reason"] == "primary_protein_rescue" and len(kept) == 1
+    s = read_settings(synth / "prot.tsv")
+    assert (s["rescued_loci"], s["rescued_loci_rna"]) == ("1", "0")
+    dmd = write_diamond(synth / "d.tsv", [("vD", f"sp{k}_P1", 1, 270, 1, 280, 280, 290) for k in (1, 2, 3)])
+    diamond = ("--diamond-vipsania", str(dmd), "--diamond-format", "full",
+               "--rescue-diamond-cov", "0.9", "--rescue-diamond-p", "0")
+    rows, kept, _ = combine(synth, "dia", *base, *diamond, "--settings", str(synth / "dia.tsv"))
+    assert rows["vD"]["reason"] == "primary_diamond_rescue" and len(kept) == 1
+    s = read_settings(synth / "dia.tsv")
+    assert (s["rescued_loci_diamond"], s["rescued_loci_rna"]) == ("1", "0")
+    # DIAMOND hits without --rescue-diamond-cov (rescue off) and without protein rescue options: RNA rescues
+    rows, kept, _ = combine(synth, "rna", *base, "--diamond-vipsania", str(dmd), "--diamond-format", "full")
+    assert rows["vD"]["reason"] == "primary_rna_rescue" and len(kept) == 1
+
+
+def test_base_config_defaults_of_the_rna_rescue():
+    text = (ROOT / "conf" / "base.config").read_text()
+    assert re.search(r"^\s*rescue_rna_introns\s*=\s*2\s*$", text, re.M)
+    assert re.search(r"^\s*rescue_rna_cov\s*=\s*1\.0\s*$", text, re.M)
+    assert re.search(r"^\s*rescue_rna_p\s*=\s*0\.10?\s*$", text, re.M)
 
 
 # ---------------------------------------------------------------- --split-loci

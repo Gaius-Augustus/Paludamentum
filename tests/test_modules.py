@@ -206,3 +206,35 @@ def test_filter_stringtie_is_called_only_with_the_filter_switch():
 def test_parameter_docs_list_filter_transcripts_with_its_default():
     text = (ROOT / "docs" / "parameters.md").read_text()
     assert re.search(r"^\| `drusilla\.filter_transcripts` \| `false` \|", text, re.M)
+
+
+def test_locus_threshold_introns_gets_the_rule_and_the_drop():
+    """The stub runs do not render the script of LOCUS_THRESHOLD_INTRONS: check that the value inputs reach
+    locus_threshold_introns.py, that the subworkflow passes the settings, and the defaults of base.config."""
+    module = (ROOT / "modules" / "combine.nf").read_text()
+    block = module[module.index("process LOCUS_THRESHOLD_INTRONS"):module.index("process LOCUS_THRESHOLD_BUSCO")]
+    assert re.search(r"val\s+rule\b", block) and re.search(r"val\s+max_drop\b", block)
+    assert "--rule ${rule} --max-precision-drop ${max_drop}" in block
+    flow = (ROOT / "subworkflows" / "hc_combined.nf").read_text()
+    call = flow[flow.index("LOCUS_THRESHOLD_INTRONS("):]
+    call = call[:call.index("LOCUS_THRESHOLD_BUSCO(")]
+    assert "(c.t_locus_rule ?: 'precision')" in call
+    assert "c.t_locus_precision_drop != null ? c.t_locus_precision_drop : 0.5" in call
+    base = (ROOT / "conf" / "base.config").read_text()
+    assert re.search(r"^\s*t_locus_auto\s*=\s*true\s*$", base, re.M)
+    assert re.search(r"^\s*t_locus_rule\s*=\s*'precision'\s*$", base, re.M)
+    assert re.search(r"^\s*t_locus_precision_drop\s*=\s*0\.5\s*$", base, re.M)
+
+
+def test_rescues_apply_without_tiberius_and_are_listed_in_the_helpers():
+    """rescueOpts builds all three rescues; the subworkflow and main.nf no longer limit them to runs with
+    Tiberius."""
+    functions = (ROOT / "lib_nf" / "functions.nf").read_text()
+    body = functions[functions.index("def rescueOpts"):]
+    for option in ("--rescue-protein-cov", "--rescue-diamond-cov", "--rescue-rna-introns"):
+        assert option in body.split("\n}\n")[0], option
+    flow = (ROOT / "subworkflows" / "hc_combined.nf").read_text()
+    assert "rescueOpts(params_map, clfParam && transcripts)" in flow
+    assert "clfParam && transcripts && tiberius)" not in flow.split("def rescue_opts")[1].split("\n")[0]
+    main = (ROOT / "main.nf").read_text()
+    assert not re.search(r"rescueOpts\(params, clfModel != null && transcriptMode && runTiberius\)", main)

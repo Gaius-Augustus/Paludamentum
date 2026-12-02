@@ -396,6 +396,16 @@ def methodsHighConfidence(Map ctx, Map run) {
                  "; a locus below the threshold was kept all the same if one of its models had at least two CDS exons, " +
                  "a best DIAMOND hit covering at least ${run.clfRescueCov} of the model and of the protein, and protein " +
                  "hints for at least ${run.clfRescueIntrons} of its introns (the most probable such model)" : '') +
+             (run.clfRescueDiamondCov != null ?
+                 "; a locus below the threshold was also kept if one of its models had a best DIAMOND hit covering at " +
+                 "least ${run.clfRescueDiamondCov} of the model and of the protein, hits in at least " +
+                 "${run.clfRescueDiamondTaxa} taxa and a probability of at least ${run.clfRescueDiamondP} " +
+                 "(the most probable such model)" : '') +
+             (run.clfRescueRnaIntrons != null ?
+                 "; a locus below the threshold was also kept if one of its models had at least " +
+                 "${run.clfRescueRnaIntrons} introns, all supported by RNA-Seq, at least ${run.clfRescueRnaCov} of its " +
+                 "CDS covered by reads and a probability of at least ${run.clfRescueRnaP} " +
+                 "(the most probable such model)" : '') +
              splitText(run) +
              (insect ? '; single-exon Tiberius-only models without an identical miniprot model were never selected ' +
                        '(insect run, `--drop-lone-single-exon tiberius`)' : '') + '. ' :
@@ -438,8 +448,11 @@ def buscoThresholdText(Map run) {
         "${run.clfTLocusBuscoTolerance} points less complete (compleasm, protein mode, lineage ${run.buscoLineage}) " +
         'than the most complete *ab initio* gene set (`qc/locus_threshold_busco.tsv` gives the completeness of each ' +
         'gene set and the threshold of this run)' :
-        " or a lower threshold (${lower}) chosen by the intron hints: the one whose gene set's introns had the highest " +
-        'F1 against the RNA-Seq intron hints with at least two reads and the protein intron hints of the run ' +
+        " or a lower threshold (${lower}) chosen by the intron hints: " +
+        (run.clfTLocusRule == 'f1' ? "the one whose gene set's introns had the highest F1 against " :
+             "the lowest one whose gene set's introns had a precision at most ${run.clfTLocusPrecisionDrop} points " +
+             "below that at the model's threshold, against ") +
+        'the RNA-Seq intron hints with at least two reads and the protein intron hints of the run ' +
         '(`qc/locus_threshold.tsv` gives the intron recall, precision and F1 of each gene set and the threshold ' +
         'of this run)'
 }

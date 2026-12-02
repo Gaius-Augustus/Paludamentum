@@ -111,13 +111,17 @@ Steps of the combined HC flow (the default run; the other modes leave out the in
    (0.25, or 0.10 for a fragmented assembly, see
    [Fragmented assemblies](#fragmented-assemblies)); a locus below the
    threshold is still kept if a multi-exon candidate has a full-length
-   protein hit and protein hints for its introns (see
-   [Protein rescue](#protein-rescue)); further candidates are
-   isoforms if P reaches 0.30; candidates that share no CDS with the gene
+   protein hit and protein hints for its introns, or a candidate has a
+   near full-length DIAMOND hit with hits in several taxa and P >= 0.15, or a
+   candidate has at least two introns, all supported by RNA-Seq, a fully
+   covered CDS and P >= 0.10 (see [Protein rescue](#protein-rescue),
+   [DIAMOND rescue](#diamond-rescue) and [RNA-Seq rescue](#rna-seq-rescue));
+   further candidates are
+   isoforms if P reaches 0.25; candidates that share no CDS with the gene
    are selected again as genes of their own (see
    [Locus split](#locus-split)). The `reason`
    column of the report is `primary`, `primary_protein_rescue`,
-   `primary_split`, `isoform_classifier`,
+   `primary_diamond_rescue`, `primary_rna_rescue`, `primary_split`, `isoform_classifier`,
    `isoform_rejected`, `locus_below_min` or `dropped_lone_single_exon`, and
    the last column is `p_classifier`. With `combine.classifier = false` the
    tier rules apply (merging, clustering, tiering with the four tool sets,
@@ -138,9 +142,9 @@ that the inputs of the mode provide. The models are clade-agnostic.
 
 | Run | Parameter | File | Features | Thresholds (locus / isoform) |
 | --- | --- | --- | --- | --- |
-| default run and modes `isoseq`, `mixed` | `combine.classifier` | `conf/combiner_classifier_v1.json` | 47: tools, structure, locus context, RNA-Seq intron and coverage evidence, DIAMOND and miniprot protein evidence | 0.25 / 0.30 (locus 0.30 for a clade outside the clade table; 0.10 on a fragmented assembly, see below); protein rescue of loci below the locus threshold and locus split, see below |
+| default run and modes `isoseq`, `mixed` | `combine.classifier` | `conf/combiner_classifier_v1.json` | 47: tools, structure, locus context, RNA-Seq intron and coverage evidence, DIAMOND and miniprot protein evidence | 0.25 / 0.25 (locus 0.30 for a clade outside the clade table; 0.10 on a fragmented assembly, see below); protein, DIAMOND and RNA-Seq rescue of loci below the locus threshold and locus split, see below |
 | mode `proteins` | `combine.classifier_proteins` | `conf/combiner_classifier_protonly_v1.json` | 41: no RNA-Seq features | 0.20 / 0.30 (locus 0.30 for a clade outside the clade table) |
-| evidence mode without a Tiberius model | `combine.classifier_vipsania` | `conf/combiner_classifier_vipsania_v1.json` | as the default, without the Tiberius gene set | 0.225 / 0.30 |
+| evidence mode without a Tiberius model | `combine.classifier_vipsania` | `conf/combiner_classifier_vipsania_v1.json` | as the default, without the Tiberius gene set | 0.225 / 0.25; protein, DIAMOND and RNA-Seq rescue and locus split, see below |
 | mode `abinitio` with both models | `combine.classifier_abinitio` | `conf/combiner_classifier_abinitio_v1.json` | 18: tools, structure and locus context only | 0.30 / 0.25 |
 
 - **Mode `proteins`.** `combine_genesets.py` receives the Tiberius and
@@ -200,9 +204,10 @@ the isoform threshold as usual. Missing evidence never qualifies a candidate.
 Genomes with few introns per gene gain little, because the rule needs a
 multi-exon candidate.
 
-Scope: the same as the fragmented-assembly threshold, the classifier of the
-evidence modes with Tiberius. Not used in mode `proteins`, with the
-Vipsania-only classifier, in the ab initio combination or with the tier rules.
+Scope: the classifier of every mode with transcripts, with or without a
+Tiberius model (the fragmented-assembly threshold keeps its narrower scope, the
+evidence modes with Tiberius); measured only with Tiberius. Not used in mode
+`proteins`, in the ab initio combination or with the tier rules.
 The rule acts in addition to whichever locus threshold applies (`combine.t_locus`,
 fragmented, unknown clade or the model's). `combine.rescue_protein_cov = null`
 switches it off. The script `combine_genesets.py` has it off by default
@@ -215,6 +220,68 @@ F1 -0.3 (sensitivity +0.5, precision -1.2); exon-level F1 +1.7. Without the
 intron condition the rule cost more precision (gene F1 -0.8), because
 single-exon candidates with a full-length hit that overlap no reference gene
 were let in. An intron share of 0.75 kept less of the BUSCO gain (+0.7).
+
+## DIAMOND rescue
+
+The protein rescue needs a multi-exon candidate with protein hints for its
+introns. The DIAMOND rescue has no intron condition and asks instead for hits
+in several taxa and a minimum P. In the same scope as the protein rescue, a
+locus whose best candidate stays below the locus threshold is also kept if one
+of its candidates has
+
+- a best DIAMOND hit that covers at least `combine.rescue_diamond_cov` (0.8)
+  of the candidate and of the protein (`dmd_qcov`, `dmd_tcov`),
+- DIAMOND hits in at least `combine.rescue_diamond_taxa` (3) taxa
+  (`dmd_n_taxa`), and
+- P >= `combine.rescue_diamond_p` (0.15), a lower locus threshold for models
+  of conserved proteins.
+
+Single-exon candidates qualify. The candidate
+with the highest P among those that qualify for either rescue becomes the
+primary transcript (`reason` = `primary_diamond_rescue`, or
+`primary_protein_rescue` if it qualifies for the protein rescue). Missing
+evidence never qualifies a candidate. `combine.rescue_diamond_cov = null`
+switches it off; `combine_genesets.py` has it off by default
+(`--rescue-diamond-cov C`, `--rescue-diamond-taxa N`, `--rescue-diamond-p P`).
+
+Evidence (Nov 30 2026, replay of the combine step of the benchmark species,
+together with the isoform threshold of `combiner_classifier_v1.json`, lowered
+from 0.30 to 0.25 at the same time): rescue alone gene F1 -0.06, transcript F1
++0.02, BUSCO +0.15, genes +1.2%; isoform threshold 0.25 alone gene F1 +0.36,
+transcript F1 +0.13, no new genes; both (36 species) gene F1 +0.30, transcript
+F1 +0.15, BUSCO +0.14, genes +1.0%. On eight vertebrate assemblies with low
+completeness the rescue gave BUSCO +0.3 to +2.1 and OMArk missing -0.5 to -2.6.
+
+## RNA-Seq rescue
+
+In the same scope as the protein and DIAMOND rescues, a locus whose best
+candidate stays below the locus threshold is also kept if one of its candidates
+has
+
+- at least `combine.rescue_rna_introns` (2) introns, all supported by RNA-Seq
+  (report column `rna_frac` = 1),
+- at least `combine.rescue_rna_cov` (1.0) of its CDS covered by reads
+  (`rna_cov`), and
+- P >= `combine.rescue_rna_p` (0.10).
+
+The candidate with the highest P among those that qualify for any rescue
+becomes the primary transcript (`reason` = `primary_rna_rescue`; a candidate
+that also qualifies for the protein or DIAMOND rescue keeps that reason).
+Missing evidence (a run without intron hints or without a coverage track)
+never qualifies a candidate. `combine.rescue_rna_introns = null` switches it
+off; `combine_genesets.py` has it off by default (`--rescue-rna-introns N
+--rescue-rna-cov C --rescue-rna-p P`) and needs `--introns` and `--coverage`.
+
+Evidence (Dec 2026, benchmark of 37 species, offline simulation on the labelled
+candidates of the reported gene sets, default mode with Tiberius): the RNA-Seq
+rescue alone genes +1.0%, gene sensitivity +0.24, gene precision -0.47, gene
+F1 -0.07; 28% of the rescued genes match a reference gene exactly.
+Together with the DIAMOND rescue: genes +2.2%, gene F1 -0.13, transcript F1
+0.00; with the isoform threshold 0.25 as well: gene F1 +0.28, transcript F1
++0.13. All four together (DIAMOND rescue, RNA-Seq rescue, isoform threshold
+0.25 and the threshold ladder with the precision rule) in the default mode:
+genes +5.5%, gene sensitivity +1.6, gene precision -2.3, gene F1 -0.24,
+transcript F1 -0.10.
 
 ## Locus split
 
@@ -264,8 +331,8 @@ finder (on ciliates with genetic code 6, the ORFs of the assembled transcripts
 start later than the Vipsania model in about a third of the loci), and the
 classifier rewards agreement.
 
-With `combine.t_locus_auto` (classifier mode; `combine.t_locus` overrides it)
-the combine step runs twice. The first run (`--t-locus-ladder`) also writes the
+With `combine.t_locus_auto` (on by default on this branch; classifier mode;
+`combine.t_locus` overrides it) the combine step runs twice. The first run (`--t-locus-ladder`) also writes the
 gene sets selected at the run's locus threshold and at each lower threshold of
 `combine.t_locus_ladder` (`0.2,0.15,0.1,0.05,0.03,0.02,0.01`) to `ladder/`
 (`intermediate/locus_threshold/` holds its report, settings and `ladder.tsv`).
@@ -275,8 +342,13 @@ transcripts) with the intron hints of the run: the RNA-Seq / Iso-Seq hints of
 bam2hints with at least two reads (`mult >= 2`, as `combine_genesets.py` counts
 an intron as supported) and the protein hints of miniprot (aln2hints). Recall
 is the share of the hint introns that are introns of the gene set, precision
-the share of the gene set's introns that are hints; the threshold with the
-highest F1 is chosen (on a tie the higher threshold). The second run selects
+the share of the gene set's introns that are hints. `combine.t_locus_rule`
+sets the choice: `precision` (default) takes the lowest threshold whose intron
+precision against all hints is at most `combine.t_locus_precision_drop` (0.5)
+points below the precision at the run's threshold; `f1` takes the threshold with
+the highest F1 (on a tie the higher threshold), the earlier rule. The pipeline
+passes the rule to `locus_threshold_introns.py` (`--rule`,
+`--max-precision-drop`), whose own default is `f1`. The second run selects
 with it (`--t-locus T --t-locus-source introns`) and gives
 `intermediate/combined.*` as usual; `qc/locus_threshold.tsv` lists recall,
 precision and F1 of every gene set against the RNA-Seq hints, the protein hints
@@ -290,6 +362,18 @@ takes the highest threshold whose gene set is at most
 `combine.t_locus_busco_tolerance` (1.0) points less complete than the most
 complete *ab initio* gene set; if none comes that close, the most complete gene
 set of the ladder (`--t-locus-source busco`, `qc/locus_threshold_busco.tsv`).
+
+Evidence for the precision rule (Dec 2026, 37 benchmark species of the
+classifier's clades, every gene set of the ladder evaluated against the
+reference annotations): the F1 rule chose 0.01 in 36 of 37 species, with gene F1
+-6.5 and genes +30%; the precision rule with 0.5 points chose 0.1 to 0.2 in 34
+species, with gene sensitivity +1.0, gene precision -2.4, gene F1 -0.6,
+transcript F1 -0.2 and genes +4.7%. In runs without Tiberius (classifier
+threshold 0.225) the F1 rule chose 0.01 in all 37 species (gene F1 -4.6); the
+precision rule chose 0.2 in 28 (gene F1 -0.2, genes +1.7%). The precision rule
+has not been evaluated on the protist benchmark.
+
+The protist-benchmark evidence below was measured with the F1 rule.
 
 Evidence (protist benchmark, Nov 2026: 33 Paludamentum runs on 8 protist
 genomes, whole genome and 50 kb and 10 kb fragments, Vipsania with or without
@@ -344,7 +428,10 @@ used: `selection`, `assembly_sequences`, `assembly_length`, `assembly_n50`,
 `t_locus`, `t_locus_source` (`t_locus`, `introns` or `busco` for the threshold
 chosen from the ladder, `fragmented_assembly`, `model_unknown_clade` or `model`) and `t_iso`, then `rescue_protein_cov` and
 `rescue_protein_introns` (empty when the rescue is off) and `rescued_loci` (the
-number of loci with `primary_protein_rescue`); with the tier rules `min_locus`
+number of loci with `primary_protein_rescue`), with the DIAMOND rescue on
+also `rescue_diamond_cov`, `rescue_diamond_taxa`, `rescue_diamond_p` and
+`rescued_loci_diamond`, with the RNA-Seq rescue on also `rescue_rna_introns`,
+`rescue_rna_cov`, `rescue_rna_p` and `rescued_loci_rna`; with the tier rules `min_locus`
 instead. With the locus split (either selection) the file ends with
 `split_loci` (`cds` / `span`) and `split_genes` (the number of genes with
 `primary_split`).
