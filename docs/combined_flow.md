@@ -313,8 +313,30 @@ F1 against the run's own hints does not show. BUSCO misses losses outside the
 conserved genes: on *Tetrahymena thermophila* compleasm finds 99.0 % of the
 markers complete at 0.225 (Vipsania input 99.3 %) while the threshold drops
 2,300 other genes (base sensitivity 76.1 against 93.8 for the input; at 0.05:
-93.4, held-out intron recall 75.8 → 89.8, precision 91.9 → 84.8). The ladder
-goes on to 0.01 to show where the gain ends.
+93.4, held-out intron recall 75.8 → 89.8, precision 91.9 → 84.8).
+
+End to end (protist benchmark, Dec 2026: `t_locus_auto` with the ladder down to
+0.01 on 27 of these runs, with intron hints from 20 bp for the Alveolata, branch
+`bam2hints-intronmin` merged): the rule chose 0.01 in every run, as the recall
+against the run's hints (1.4 to 54 %) gains more at each step than the
+precision loses. Mean change of the ladder gene sets against the classifier's
+threshold:
+
+| Threshold | Sn on confirmed multi-exon genes | Sn on confirmed single-exon genes | Held-out intron F1 | Base F1 | BUSCO C |
+|---|---|---|---|---|---|
+| 0.1 | +1.65 | +1.12 | +2.15 | +3.01 | +2.32 |
+| 0.05 | +1.82 | +1.36 | +3.78 | +3.60 | +2.78 |
+| 0.02 | +1.90 | +1.61 | +5.07 | +3.47 | +2.83 |
+| 0.01 | +1.90 | +1.64 | +5.15 | +3.42 | +2.83 |
+
+The gain levels off below 0.05. At 0.01 the sensitivity on the confirmed
+multi-exon genes is higher in all 27 runs; the held-out intron F1 is lower in 7
+(*A. limacinum* 1.2 to 3.5 points, *D. discoideum* 2.9 and 3.8, two runs by
+0.1 and 0.2), and base F1 on *A. limacinum* 10 kb fragments (5.3). Against its
+*ab initio* input the final gene set is ahead in all 27 runs on the confirmed
+multi-exon genes and the held-out intron F1; at the classifier's threshold with
+intron hints from 32 bp, Paludamentum was behind its input on base F1 in 25 of
+them.
 
 `intermediate/combined.settings.tsv` (`key`, `value`) records what a run
 used: `selection`, `assembly_sequences`, `assembly_length`, `assembly_n50`,

@@ -26,7 +26,10 @@ raised the sensitivity on the confirmed multi-exon genes by 2.9 points and the
 held-out intron F1 by 3.8 on average against the classifier's threshold, more
 than choosing by BUSCO completeness (+0.7 / +0.6); held-out intron F1 fell by
 more than 1 point on two of the eight genomes (Aurantiochytrium limacinum,
-Dictyostelium discoideum: 1.7 to 3.5 points).
+Dictyostelium discoideum: 1.7 to 3.5 points). With the ladder down to 0.01
+(Dec 2026, 27 runs) it chose 0.01 in every run: +1.9 on the confirmed
+multi-exon genes and +5.2 held-out intron F1 on average; the gain levels off
+below 0.05.
 
 Output: the chosen threshold on stdout; with --out a TSV with one row per gene
 set of the ladder:
