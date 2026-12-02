@@ -379,20 +379,25 @@ def read_settings(path: Path) -> dict:
 FRAG = ("--fragmented-l50", "5", "--t-locus-fragmented", "0.1")
 
 
+def genes(kept: set) -> set:
+    """gene IDs of the kept transcript IDs (the model's isoform threshold 0.25 also keeps an isoform of g1)"""
+    return {t.rsplit(".t", 1)[0] for t in kept}
+
+
 def test_fragmented_assembly_lowers_the_locus_threshold(synth):
     """20 sequences of equal length: L50 10 > 5. The synth loci have P 0.68 (tA), 0.20 (tC), 0.18 (vD): the
     model's 0.25 keeps one locus, 0.10 keeps all three."""
     write_fasta(synth / "frag.fa", [("chr1", 1000)] + [(f"s{i}", 1000) for i in range(19)])
     _, kept0, _ = combine(synth, "base", "--classifier", str(MODEL))
-    assert len(kept0) == 1
+    assert len(genes(kept0)) == 1
     rows, kept, err = combine(synth, "frag", "--classifier", str(MODEL), "--genome", str(synth / "frag.fa"), *FRAG,
                               "--settings", str(synth / "frag.settings.tsv"))
-    assert len(kept) == 3 and rows["tC"]["kept"] == "1" and rows["vD"]["kept"] == "1"
+    assert len(genes(kept)) == 3 and rows["tC"]["kept"] == "1" and rows["vD"]["kept"] == "1"
     assert "t_locus=0.1 " in err and "L50 10" in err and "fragmented (L50 > 5)" in err
     s = read_settings(synth / "frag.settings.tsv")
     assert s == {"selection": "classifier", "assembly_sequences": "20", "assembly_length": "20000",
                  "assembly_n50": "1000", "assembly_l50": "10", "fragmented_l50": "5", "fragmented": "1",
-                 "t_locus": "0.1", "t_locus_source": "fragmented_assembly", "t_iso": "0.3",
+                 "t_locus": "0.1", "t_locus_source": "fragmented_assembly", "t_iso": "0.25",
                  "rescue_protein_cov": "", "rescue_protein_introns": "", "rescued_loci": "0",
                  "split_loci": "cds", "split_genes": "0"}
 
@@ -401,7 +406,7 @@ def test_fragmented_threshold_also_for_unknown_clade_and_gz_genome(synth):
     write_fasta(synth / "frag.fa.gz", [(f"s{i}", 1000) for i in range(20)])
     _, kept, _ = combine(synth, "unk", "--classifier", str(MODEL), "--unknown-clade",
                          "--genome", str(synth / "frag.fa.gz"), *FRAG, "--settings", str(synth / "u.tsv"))
-    assert len(kept) == 3
+    assert len(genes(kept)) == 3
     assert read_settings(synth / "u.tsv")["t_locus_source"] == "fragmented_assembly"
 
 
@@ -410,7 +415,7 @@ def test_contiguous_assembly_keeps_the_model_threshold(synth):
     write_fasta(synth / "contig.fa", [("chr1", 20000)] + [(f"s{i}", 100) for i in range(10)])
     _, kept, err = combine(synth, "contig", "--classifier", str(MODEL), "--genome", str(synth / "contig.fa"), *FRAG,
                            "--settings", str(synth / "c.tsv"))
-    assert len(kept) == 1 and "fragmented (" not in err and "L50 1," in err
+    assert len(genes(kept)) == 1 and "fragmented (" not in err and "L50 1," in err
     s = read_settings(synth / "c.tsv")
     assert (s["fragmented"], s["t_locus"], s["t_locus_source"], s["assembly_l50"]) == ("0", "0.25", "model", "1")
     write_fasta(synth / "edge.fa", [(f"s{i}", 1000) for i in range(10)])       # L50 5
@@ -424,7 +429,7 @@ def test_t_locus_overrides_the_fragmented_threshold(synth):
     write_fasta(synth / "frag.fa", [(f"s{i}", 1000) for i in range(20)])
     _, kept, _ = combine(synth, "ov", "--classifier", str(MODEL), "--genome", str(synth / "frag.fa"), *FRAG,
                          "--t-locus", "0.5", "--settings", str(synth / "o.tsv"))
-    assert len(kept) == 1
+    assert len(genes(kept)) == 1
     s = read_settings(synth / "o.tsv")
     assert (s["t_locus"], s["t_locus_source"], s["fragmented"]) == ("0.5", "t_locus", "1")
 
@@ -621,6 +626,76 @@ def test_rescue_does_nothing_for_an_open_locus_or_without_the_classifier(synth, 
     rows, _, err = combine(synth, "rules", *rescue_inputs, *RESCUE, "--settings", str(synth / "rules.tsv"))
     assert all(r["reason"] != "primary_protein_rescue" for r in rows.values())
     assert "rescue_protein_cov" not in read_settings(synth / "rules.tsv") and "classifier:" not in err
+
+
+# ---------------------------------------------------------------- DIAMOND rescue
+
+def _d(ix, n_exons=2, qcov=0.9, tcov=0.9, taxa=3):
+    s = _s(ix, ["tiberius"], n_exons)
+    s.update({"dmd_qcov": qcov, "dmd_tcov": tcov, "dmd_n_taxa": taxa})
+    return s
+
+
+def test_diamond_rescuable_thresholds_are_inclusive_and_single_exons_qualify():
+    assert cg.diamond_rescuable(_d(0), 0.15, 0.9, 3, 0.15)
+    assert cg.diamond_rescuable(_d(0, n_exons=1), 0.15, 0.9, 3, 0.15)                  # no intron condition
+    assert not cg.diamond_rescuable(_d(0, qcov=0.89), 0.5, 0.9, 3, 0.15)
+    assert not cg.diamond_rescuable(_d(0, tcov=0.89), 0.5, 0.9, 3, 0.15)
+    assert not cg.diamond_rescuable(_d(0, taxa=2), 0.5, 0.9, 3, 0.15)
+    assert not cg.diamond_rescuable(_d(0), 0.149, 0.9, 3, 0.15)                         # P below the floor
+    assert cg.diamond_rescuable(_d(0, qcov=0.0, tcov=0.0, taxa=0), 0.0, 0.0, 0, 0.0)  # 0 is a value, not missing
+
+
+@pytest.mark.parametrize("key", ["dmd_qcov", "dmd_tcov", "dmd_n_taxa"])
+@pytest.mark.parametrize("missing", ["", None, "absent"])
+def test_diamond_rescuable_missing_evidence_never_qualifies(key, missing):
+    s = _d(0)
+    if missing == "absent":
+        del s[key]
+    else:
+        s[key] = missing
+    assert not cg.diamond_rescuable(s, 0.9, 0.0, 0, 0.0)
+
+
+def test_selection_diamond_rescue_reason_and_best_ranked_of_both_kinds():
+    S = [_s(0, ["tiberius"]), _s(1, ["vipsania"]), _s(2, ["td2"])]
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "protein", 2: "diamond"})
+    assert (S[2]["rank"], S[2]["keep"], S[2]["why"]) == (1, True, "primary_diamond_rescue")   # higher P than 1
+    assert S[0]["why"] == S[1]["why"] == "isoform_rejected"
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.15, 0.10], 0.25, 0.3, set(), rescuable={1: "protein", 2: "diamond"})
+    assert (S[1]["rank"], S[1]["why"]) == (1, "primary_protein_rescue")
+    # a plain set (the protein rescue alone) keeps its reason
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={2})
+    assert S[2]["why"] == "primary_protein_rescue"
+    # with the split
+    T = [_seg(0, 100, 200), _seg(1, 1000, 1100)]
+    cg.classifier_select(T, {0: T[:]}, [0.5, 0.2], 0.25, 0.3, set(), rescuable={1: "diamond"}, split="cds")
+    assert (T[0]["why"], T[1]["why"], T[1]["sub"]) == ("primary", "primary_diamond_rescue", 1)
+
+
+def test_diamond_rescue_end_to_end(synth):
+    """vD (two CDS exons) has full-length hits in three taxa and no protein hints; tC (single exon) one taxon."""
+    dmd = write_diamond(synth / "vip.dmd.tsv", [("vD", f"sp{k}_P1", 1, 270, 1, 280, 280, 290) for k in (1, 2, 3)])
+    dmd_t = write_diamond(synth / "tib.dmd.tsv", [("tC", "sp1_P2", 1, 200, 1, 200, 200, 200)])
+    base = ("--classifier", str(MODEL), "--t-locus", "0.99", "--diamond-vipsania", str(dmd),
+            "--diamond-tiberius", str(dmd_t), "--diamond-format", "full")
+    rows, kept, err = combine(synth, "off", *base, *RESCUE, "--settings", str(synth / "off.tsv"))
+    assert not kept and "rescue_diamond_cov" not in read_settings(synth / "off.tsv")
+    assert "rescue_diamond" not in err and "primary_diamond_rescue" not in err
+    on = ("--rescue-diamond-cov", "0.9", "--rescue-diamond-p", "0")
+    rows, kept, err = combine(synth, "on", *base, *RESCUE, *on, "--settings", str(synth / "on.tsv"))
+    assert rows["vD"]["reason"] == "primary_diamond_rescue" and len(kept) == 1
+    s = read_settings(synth / "on.tsv")
+    assert (s["rescue_diamond_cov"], s["rescue_diamond_taxa"], s["rescue_diamond_p"], s["rescued_loci_diamond"],
+            s["rescued_loci"]) == ("0.9", "3", "0.0", "1", "0")
+    assert "rescue_diamond_cov=0.9 rescue_diamond_taxa=3 rescue_diamond_p=0.0" in err
+    assert "primary_diamond_rescue: 1" in err
+    # four taxa required: nothing; one taxon: tC (single exon) as well
+    assert not combine(synth, "t4", *base, *on, "--rescue-diamond-taxa", "4")[1]
+    rows, kept, _ = combine(synth, "t1", *base, *on, "--rescue-diamond-taxa", "1")
+    assert rows["tC"]["reason"] == rows["vD"]["reason"] == "primary_diamond_rescue" and len(kept) == 2
+    # the P floor: no candidate reaches P >= 1
+    assert not combine(synth, "p1", *base, "--rescue-diamond-cov", "0.9", "--rescue-diamond-p", "1.0")[1]
 
 
 # ---------------------------------------------------------------- --split-loci

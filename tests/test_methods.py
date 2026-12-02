@@ -105,7 +105,7 @@ def test_stub_run_combined_rnaseq(tmp_path: Path) -> None:
     assert "gradient-boosted tree classifier" in methods and "reached a tier" not in methods
     assert "if its probability reached 0.25 (0.10 on a fragmented assembly, " in methods
     assert "outside the training clades" not in methods
-    assert "further models of the locus if theirs reached 0.3" in methods
+    assert "further models of the locus if theirs reached 0.25" in methods
     # the fragmented-assembly rule of the evidence classifier with Tiberius (defaults: 100 sequences, 0.10 as printed from base.config)
     assert "(0.10 on a fragmented assembly, one whose L50 exceeds 100 sequences;" in methods
     assert "intermediate/combined.settings.tsv" in methods
@@ -113,6 +113,10 @@ def test_stub_run_combined_rnaseq(tmp_path: Path) -> None:
     assert ("a locus below the threshold was kept all the same if one of its models had at least two CDS exons, "
             "a best DIAMOND hit covering at least 0.9 of the model and of the protein, and protein hints for at "
             "least 0.5 of its introns") in methods
+    # the DIAMOND rescue (defaults of base.config: 0.8 coverage, 3 taxa, P 0.15)
+    assert ("a locus below the threshold was also kept if one of its models had a best DIAMOND hit covering at "
+            "least 0.8 of the model and of the protein, hits in at least 3 taxa and a probability of at least "
+            "0.15") in methods
 
 
 def test_stub_run_combined_clade_outside_the_classifier(tmp_path: Path) -> None:
@@ -122,7 +126,7 @@ def test_stub_run_combined_clade_outside_the_classifier(tmp_path: Path) -> None:
     assert_ok(proc)
     methods = check_stub_run(tmp_path)
     assert "if its probability reached 0.3 (the threshold for clades outside the training clades" in methods
-    assert "reached 0.25" not in methods
+    assert "if its probability reached 0.25" not in methods    # the model's locus threshold (its isoform one is 0.25 too)
 
 
 def test_stub_run_combined_tiberius_mesangiospermae(tmp_path: Path) -> None:
@@ -187,6 +191,7 @@ def test_stub_run_combined_rules_and_thresholds(tmp_path: Path) -> None:
     assert_ok(proc)
     methods = check_stub_run(third)
     assert "if its probability reached 0.25" in methods and "kept all the same" not in methods
+    assert "was also kept if one of its models had a best DIAMOND hit" in methods   # independent of the protein rescue
     # the locus split is on by default ('cds'); 'span' and null change the text
     assert SPLIT in methods
     for name, value, text in (("s", "span", "did not overlap with a selected gene"), ("n", None, None)):
@@ -217,6 +222,7 @@ def test_stub_run_rnaseq_without_tiberius(tmp_path: Path) -> None:
     assert "if its probability reached 0.225" in methods
     assert "fragmented assembly" not in methods     # the fragmented threshold is for the classifier with Tiberius
     assert "kept all the same" not in methods       # likewise the protein rescue
+    assert "was also kept" not in methods           # and the DIAMOND rescue
     assert "further models of the locus if theirs reached 0.3" in methods
     # Tiberius is named only as the gene set the classifier was trained without, never as a run tool
     for phrase in ("predicted *ab initio* with Tiberius", "(Tiberius, Vipsania", "Tiberius-only", "drop-lone-single-exon"):

@@ -111,13 +111,15 @@ Steps of the combined HC flow (the default run; the other modes leave out the in
    (0.25, or 0.10 for a fragmented assembly, see
    [Fragmented assemblies](#fragmented-assemblies)); a locus below the
    threshold is still kept if a multi-exon candidate has a full-length
-   protein hit and protein hints for its introns (see
-   [Protein rescue](#protein-rescue)); further candidates are
-   isoforms if P reaches 0.30; candidates that share no CDS with the gene
+   protein hit and protein hints for its introns, or a candidate has a
+   near full-length DIAMOND hit with hits in several taxa and P >= 0.15 (see
+   [Protein rescue](#protein-rescue) and [DIAMOND rescue](#diamond-rescue));
+   further candidates are
+   isoforms if P reaches 0.25; candidates that share no CDS with the gene
    are selected again as genes of their own (see
    [Locus split](#locus-split)). The `reason`
    column of the report is `primary`, `primary_protein_rescue`,
-   `primary_split`, `isoform_classifier`,
+   `primary_diamond_rescue`, `primary_split`, `isoform_classifier`,
    `isoform_rejected`, `locus_below_min` or `dropped_lone_single_exon`, and
    the last column is `p_classifier`. With `combine.classifier = false` the
    tier rules apply (merging, clustering, tiering with the four tool sets,
@@ -138,7 +140,7 @@ that the inputs of the mode provide. The models are clade-agnostic.
 
 | Run | Parameter | File | Features | Thresholds (locus / isoform) |
 | --- | --- | --- | --- | --- |
-| default run and modes `isoseq`, `mixed` | `combine.classifier` | `conf/combiner_classifier_v1.json` | 47: tools, structure, locus context, RNA-Seq intron and coverage evidence, DIAMOND and miniprot protein evidence | 0.25 / 0.30 (locus 0.30 for a clade outside the clade table; 0.10 on a fragmented assembly, see below); protein rescue of loci below the locus threshold and locus split, see below |
+| default run and modes `isoseq`, `mixed` | `combine.classifier` | `conf/combiner_classifier_v1.json` | 47: tools, structure, locus context, RNA-Seq intron and coverage evidence, DIAMOND and miniprot protein evidence | 0.25 / 0.25 (locus 0.30 for a clade outside the clade table; 0.10 on a fragmented assembly, see below); protein and DIAMOND rescue of loci below the locus threshold and locus split, see below |
 | mode `proteins` | `combine.classifier_proteins` | `conf/combiner_classifier_protonly_v1.json` | 41: no RNA-Seq features | 0.20 / 0.30 (locus 0.30 for a clade outside the clade table) |
 | evidence mode without a Tiberius model | `combine.classifier_vipsania` | `conf/combiner_classifier_vipsania_v1.json` | as the default, without the Tiberius gene set | 0.225 / 0.30 |
 | mode `abinitio` with both models | `combine.classifier_abinitio` | `conf/combiner_classifier_abinitio_v1.json` | 18: tools, structure and locus context only | 0.30 / 0.25 |
@@ -216,6 +218,37 @@ intron condition the rule cost more precision (gene F1 -0.8), because
 single-exon candidates with a full-length hit that overlap no reference gene
 were let in. An intron share of 0.75 kept less of the BUSCO gain (+0.7).
 
+## DIAMOND rescue
+
+The protein rescue needs a multi-exon candidate with protein hints for its
+introns. The DIAMOND rescue has no intron condition and asks instead for hits
+in several taxa and a minimum P. In the same scope as the protein rescue, a
+locus whose best candidate stays below the locus threshold is also kept if one
+of its candidates has
+
+- a best DIAMOND hit that covers at least `combine.rescue_diamond_cov` (0.8)
+  of the candidate and of the protein (`dmd_qcov`, `dmd_tcov`),
+- DIAMOND hits in at least `combine.rescue_diamond_taxa` (3) taxa
+  (`dmd_n_taxa`), and
+- P >= `combine.rescue_diamond_p` (0.15), a lower locus threshold for models
+  of conserved proteins.
+
+Single-exon candidates qualify. The candidate
+with the highest P among those that qualify for either rescue becomes the
+primary transcript (`reason` = `primary_diamond_rescue`, or
+`primary_protein_rescue` if it qualifies for the protein rescue). Missing
+evidence never qualifies a candidate. `combine.rescue_diamond_cov = null`
+switches it off; `combine_genesets.py` has it off by default
+(`--rescue-diamond-cov C`, `--rescue-diamond-taxa N`, `--rescue-diamond-p P`).
+
+Evidence (Nov 30 2026, replay of the combine step of the benchmark species,
+together with the isoform threshold of `combiner_classifier_v1.json`, lowered
+from 0.30 to 0.25 at the same time): rescue alone gene F1 -0.06, transcript F1
++0.02, BUSCO +0.15, genes +1.2%; isoform threshold 0.25 alone gene F1 +0.36,
+transcript F1 +0.13, no new genes; both (36 species) gene F1 +0.30, transcript
+F1 +0.15, BUSCO +0.14, genes +1.0%. On eight vertebrate assemblies with low
+completeness the rescue gave BUSCO +0.3 to +2.1 and OMArk missing -0.5 to -2.6.
+
 ## Locus split
 
 Loci are clusters of candidates whose CDS spans overlap on the same strand,
@@ -259,7 +292,9 @@ used: `selection`, `assembly_sequences`, `assembly_length`, `assembly_n50`,
 `t_locus`, `t_locus_source` (`t_locus`, `fragmented_assembly`,
 `model_unknown_clade` or `model`) and `t_iso`, then `rescue_protein_cov` and
 `rescue_protein_introns` (empty when the rescue is off) and `rescued_loci` (the
-number of loci with `primary_protein_rescue`); with the tier rules `min_locus`
+number of loci with `primary_protein_rescue`), with the DIAMOND rescue on
+also `rescue_diamond_cov`, `rescue_diamond_taxa`, `rescue_diamond_p` and
+`rescued_loci_diamond`; with the tier rules `min_locus`
 instead. With the locus split (either selection) the file ends with
 `split_loci` (`cds` / `span`) and `split_genes` (the number of genes with
 `primary_split`).

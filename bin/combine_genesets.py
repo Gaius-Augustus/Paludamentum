@@ -49,6 +49,11 @@ Protein rescue (--rescue-protein-cov C --rescue-protein-introns F): a locus whos
 the locus threshold is kept all the same if one of its candidates has at least two CDS exons, a best DIAMOND
 hit that covers >= C of the candidate and of the protein, and protein hints for >= F of its introns; the
 candidate with the highest P among them becomes the primary transcript (reason primary_protein_rescue).
+DIAMOND rescue (--rescue-diamond-cov C --rescue-diamond-taxa N --rescue-diamond-p P, off by default): the same
+for a candidate whose best DIAMOND hit covers >= C of the candidate and of the protein, with hits in >= N taxa,
+and whose P reaches P (a lower locus threshold for models of conserved proteins; no intron condition, single
+exons included); reason primary_diamond_rescue. Where both rescues qualify, the candidate with the highest P
+is taken, with the protein rescue's reason if it qualifies for it.
 Locus split (--split-loci, default cds, classifier and tier-rule selection): a cluster chains overlapping CDS
 spans, so one long model (e.g. a gene finder's fusion of neighbouring genes) can join several genes into one
 cluster, of which only one gene used to be kept (the others rejected or kept as "isoforms" sharing no sequence
@@ -1017,6 +1022,22 @@ def protein_rescuable(s, min_cov, min_intron_frac):
     return vals[0] >= min_cov and vals[1] >= min_cov and vals[2] >= min_intron_frac
 
 
+def diamond_rescuable(s, p, min_cov, min_taxa, min_p):
+    """Whether a structure qualifies for the DIAMOND rescue of a locus below the locus threshold: a best DIAMOND
+    hit covering >= min_cov of the structure and of the protein, hits in >= min_taxa taxa, and P >= min_p.
+    Missing evidence ('' in the report values) never qualifies."""
+    vals = (s.get('dmd_qcov', ''), s.get('dmd_tcov', ''), s.get('dmd_n_taxa', ''))
+    if any(v == '' or v is None for v in vals):
+        return False
+    return vals[0] >= min_cov and vals[1] >= min_cov and vals[2] >= min_taxa and p >= min_p
+
+
+def rescue_reason(rescuable, s):
+    """reason of a rescued primary: rescuable maps index -> 'protein' / 'diamond' (a plain set: protein)"""
+    kind = rescuable.get(s['_ix']) if isinstance(rescuable, dict) else 'protein'
+    return 'primary_diamond_rescue' if kind == 'diamond' else 'primary_protein_rescue'
+
+
 def spans_overlap(s, t):
     """whether the CDS spans (first to last CDS base) of two structures overlap"""
     return s['segs'][0][0] <= t['segs'][-1][1] and t['segs'][0][0] <= s['segs'][-1][1]
@@ -1063,7 +1084,7 @@ def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans
             break
         rank += 1
         prim['rank'], prim['keep'], prim['sub'] = rank, True, sub
-        prim['why'] = 'primary_protein_rescue' if rescued else 'primary' if sub == 0 else 'primary_split'
+        prim['why'] = rescue_reason(rescuable, prim) if rescued else 'primary' if sub == 0 else 'primary_split'
         kept = [prim]
         for s in rest:
             if s is prim or not overlap(s, prim):
@@ -1131,7 +1152,7 @@ def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=froze
             elif not open_locus:
                 s['keep'], s['why'] = False, 'locus_below_min'
             elif r == 0:
-                s['keep'], s['why'] = True, 'primary_protein_rescue' if rescued else 'primary'
+                s['keep'], s['why'] = True, rescue_reason(rescuable, s) if rescued else 'primary'
             elif s['p_clf'] >= t_iso:
                 s['keep'], s['why'] = True, 'isoform_classifier'
             else:
@@ -1318,6 +1339,14 @@ def main():
                         'hints for --rescue-protein-introns of its introns (see the module docstring) [off]')
     g.add_argument('--rescue-protein-introns', type=float, default=0.5, metavar='F',
                    help='protein rescue: share of the introns of the candidate with protein hints [0.5]')
+    g.add_argument('--rescue-diamond-cov', type=float, metavar='C',
+                   help='DIAMOND rescue: keep a locus below the locus threshold if a candidate has a best DIAMOND '
+                        'hit covering >= C of the candidate and of the protein, hits in --rescue-diamond-taxa taxa '
+                        'and P >= --rescue-diamond-p (see the module docstring) [off]')
+    g.add_argument('--rescue-diamond-taxa', type=int, default=3, metavar='N',
+                   help='DIAMOND rescue: minimum number of taxa with a hit [3]')
+    g.add_argument('--rescue-diamond-p', type=float, default=0.15, metavar='P',
+                   help='DIAMOND rescue: minimum P of the candidate [0.15]')
     g.add_argument('--split-loci', nargs='?', const='cds', choices=sorted(SPLIT_OVERLAP) + ['none'],
                    metavar='cds|span|none',
                    help='a cluster may yield several genes: candidates that overlap no kept transcript of the '
@@ -1458,8 +1487,14 @@ def main():
         p = classifier_predict(clf, classifier_features(S, by_cl))
         if chains is not None:
             p = [chain_adjust(pi, s['chain_support'], a.chain_logit_full, a.chain_logit_partial) for pi, s in zip(p, S)]
-        rescuable = ({s['_ix'] for s in S if protein_rescuable(s, a.rescue_protein_cov, a.rescue_protein_introns)}
-                     if a.rescue_protein_cov is not None else set())
+        rescuable = ({s['_ix']: 'protein' for s in S
+                      if protein_rescuable(s, a.rescue_protein_cov, a.rescue_protein_introns)}
+                     if a.rescue_protein_cov is not None else {})
+        if a.rescue_diamond_cov is not None:
+            for s, pi in zip(S, p):
+                if s['_ix'] not in rescuable and diamond_rescuable(s, float(pi), a.rescue_diamond_cov,
+                                                                    a.rescue_diamond_taxa, a.rescue_diamond_p):
+                    rescuable[s['_ix']] = 'diamond'
         classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable, split=a.split_loci)
     elif a.split_loci:
         for members in by_cl.values():
@@ -1531,6 +1566,10 @@ def main():
                      ('rescue_protein_introns',
                       a.rescue_protein_introns if a.rescue_protein_cov is not None else ''),
                      ('rescued_loci', sum(s['why'] == 'primary_protein_rescue' for s in S))]
+            if a.rescue_diamond_cov is not None:
+                rows += [('rescue_diamond_cov', a.rescue_diamond_cov), ('rescue_diamond_taxa', a.rescue_diamond_taxa),
+                         ('rescue_diamond_p', a.rescue_diamond_p),
+                         ('rescued_loci_diamond', sum(s['why'] == 'primary_diamond_rescue' for s in S))]
         else:
             rows += [('min_locus', a.min_locus)]
         if a.split_loci:
@@ -1555,6 +1594,8 @@ def main():
               f'drop_lone_single_exon={",".join(sorted(clf_drop_se)) or None}'
               + (f' rescue_protein_cov={a.rescue_protein_cov} rescue_protein_introns={a.rescue_protein_introns}'
                  if a.rescue_protein_cov is not None else '')
+              + (f' rescue_diamond_cov={a.rescue_diamond_cov} rescue_diamond_taxa={a.rescue_diamond_taxa}'
+                 f' rescue_diamond_p={a.rescue_diamond_p}' if a.rescue_diamond_cov is not None else '')
               + (f' split_loci={a.split_loci}' if a.split_loci else '')
               + (f' chain_logit_full={a.chain_logit_full} chain_logit_partial={a.chain_logit_partial}'
                  if chains is not None else ''), file=sys.stderr)
@@ -1583,6 +1624,7 @@ def main():
     print('tier adjustments: ' + ', '.join(f'{k}={v}' for k, v in sorted(adj.items())), file=sys.stderr)
     keys = (['primary', 'primary_protein_rescue', 'isoform_classifier', 'isoform_rejected', 'locus_below_min',
              'dropped_lone_single_exon'] + (['primary_split'] if a.split_loci else [])
+            + (['primary_diamond_rescue'] if a.rescue_diamond_cov is not None else [])
             if clf is not None else
             ['primary', 'isoform_tier', 'isoform_chain', 'isoform_drusilla_td2', 'isoform_rejected', 'locus_below_min']
             + (['primary_split'] if a.split_loci else []))

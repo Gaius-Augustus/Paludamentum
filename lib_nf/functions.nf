@@ -174,16 +174,27 @@ def fragmentedOpts(Map p, boolean applies) {
     return "--fragmented-l50 ${c.fragmented_l50 as Integer} --t-locus-fragmented ${c.t_locus_fragmented}"
 }
 
-// The protein rescue of combine_genesets.py as options (--rescue-protein-cov C
-// --rescue-protein-introns F), or '' when it does not apply: not the
-// classifier of the evidence modes with Tiberius (applies = false), or
-// combine.rescue_protein_cov null.
+// The rescues of combine_genesets.py as options, or '' when none applies: the
+// protein rescue (--rescue-protein-cov C --rescue-protein-introns F; off with
+// combine.rescue_protein_cov null) and the DIAMOND rescue (--rescue-diamond-cov C
+// --rescue-diamond-taxa N --rescue-diamond-p P; off with combine.rescue_diamond_cov
+// null). Neither applies outside the classifier of the evidence modes with
+// Tiberius (applies = false).
 def rescueOpts(Map p, boolean applies) {
     def c = p.combine ?: [:]
-    if( !applies || c.rescue_protein_cov == null )
+    if( !applies )
         return ''
-    def introns = c.rescue_protein_introns != null ? c.rescue_protein_introns : 0.5
-    return "--rescue-protein-cov ${c.rescue_protein_cov} --rescue-protein-introns ${introns}"
+    def opts = []
+    if( c.rescue_protein_cov != null ) {
+        def introns = c.rescue_protein_introns != null ? c.rescue_protein_introns : 0.5
+        opts << "--rescue-protein-cov ${c.rescue_protein_cov} --rescue-protein-introns ${introns}"
+    }
+    if( c.rescue_diamond_cov != null ) {
+        def taxa = c.rescue_diamond_taxa != null ? c.rescue_diamond_taxa : 3
+        def pmin = c.rescue_diamond_p != null ? c.rescue_diamond_p : 0.15
+        opts << "--rescue-diamond-cov ${c.rescue_diamond_cov} --rescue-diamond-taxa ${taxa} --rescue-diamond-p ${pmin}"
+    }
+    return opts.join(' ')
 }
 
 // The locus split of combine_genesets.py: 'cds' or 'span' (combine.split_loci),

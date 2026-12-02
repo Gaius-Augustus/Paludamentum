@@ -16,7 +16,11 @@ nextflow.enable.dsl=2
 // same string carries the protein rescue (--rescue-protein-cov C
 // --rescue-protein-introns F, from params.combine.rescue_protein_*): a locus
 // below the locus threshold is kept if a multi-exon candidate has a
-// full-length protein hit and protein hints for its introns, and the locus
+// full-length protein hit and protein hints for its introns, the DIAMOND
+// rescue (--rescue-diamond-cov C --rescue-diamond-taxa N --rescue-diamond-p P,
+// from params.combine.rescue_diamond_*): such a locus is also kept if a
+// candidate has a near full-length DIAMOND hit with hits in several taxa and a
+// minimum P, and the locus
 // split (--split-loci cds|span, from params.combine.split_loci): candidates
 // that share no CDS base with a selected gene become genes of their own. The
 // assembly statistics and the thresholds used are written to
@@ -73,7 +77,8 @@ process COMBINE_GENESETS {
     // further classifier options as one string: --unknown-clade, --t-locus X, --t-iso Y (may be empty)
     val  clf_opts
     // --fragmented-l50 N --t-locus-fragmented T (fragmented-assembly threshold) and
-    // --rescue-protein-cov C --rescue-protein-introns F (protein rescue), each only where it applies, and
+    // --rescue-protein-cov C --rescue-protein-introns F (protein rescue) and
+    // --rescue-diamond-cov C --rescue-diamond-taxa N --rescue-diamond-p P (DIAMOND rescue), each only where it applies, and
     // --split-loci cds|span|none (locus split, every mode; 'none' when combine.split_loci is null: the script splits by default)
     val  frag_opts
 

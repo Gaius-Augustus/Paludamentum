@@ -314,8 +314,14 @@ workflow {
         // the protein rescue of loci below the locus threshold; null when it does not apply
         clfRescueCov: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
                       params.combine.rescue_protein_cov : null,
-        clfRescueIntrons: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
+        clfRescueIntrons: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) &&
+                          params.combine.rescue_protein_cov != null ?
                           (params.combine.rescue_protein_introns != null ? params.combine.rescue_protein_introns : 0.5) : null,
+        // the DIAMOND rescue of loci below the locus threshold (same scope); null when it does not apply
+        clfRescueDiamondCov: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
+                             params.combine.rescue_diamond_cov : null,
+        clfRescueDiamondTaxa: params.combine?.rescue_diamond_taxa != null ? params.combine.rescue_diamond_taxa : 3,
+        clfRescueDiamondP: params.combine?.rescue_diamond_p != null ? params.combine.rescue_diamond_p : 0.15,
         // the locus split ('cds' / 'span'); null when it does not apply
         clfSplitLoci: splitValue(params, true),
     ]

@@ -246,7 +246,9 @@ workflow HC_COMBINED {
     def frag_opts = fragmentedOpts(params_map, clfParam && transcripts && tiberius)
     // protein rescue (combine.rescue_protein_cov / rescue_protein_introns): a locus below the locus
     // threshold is kept if a multi-exon candidate has a full-length protein hit and protein hints for
-    // its introns; with the same classifier only, the one this was measured with
+    // its introns, and DIAMOND rescue (combine.rescue_diamond_cov / _taxa / _p): also kept if a candidate
+    // has a best DIAMOND hit covering both sequences, hits in several taxa and a minimum P; with the same
+    // classifier only, the one this was measured with
     def rescue_opts = rescueOpts(params_map, clfParam && transcripts && tiberius)
     // locus split (combine.split_loci): candidates that share no CDS base with a selected gene become
     // genes of their own instead of its isoforms; in every mode, with the classifier or the tier rules
