@@ -354,6 +354,19 @@ with it (`--t-locus T --t-locus-source introns`) and gives
 precision and F1 of every gene set against the RNA-Seq hints, the protein hints
 and both, and marks the chosen one.
 
+The protein, DIAMOND and RNA-Seq rescues keep the threshold they were made
+for: the run's own locus threshold (`t_rescue`; in the second run the threshold
+without `--t-locus`, recorded in the settings). A locus whose best probability
+lies between the lower ladder threshold and `t_rescue` still takes its
+best-ranked rescuable candidate as the primary; only a locus without one is
+opened by its best candidate. A lower threshold therefore adds loci but does not
+replace a rescued model. Without this, the best candidate of such a locus
+(typically a partial model with P just above the ladder threshold) became the
+primary and the rescued full-length model was rejected as an isoform below the
+isoform threshold: in a replay on the new-Tiberius vertebrate pilot (Dec 2026,
+GCA_025169545.1, threshold 0.25 lowered to 0.1), 136 of the 143 BUSCOs that
+were no longer complete had been carried by a rescued model.
+
 The ab initio combination (mode abinitio with both gene finders) has no intron
 hints. There `LOCUS_THRESHOLD_BUSCO` (needs `qc.busco_lineage`) translates every
 gene set of the ladder and the *ab initio* gene sets with the run's genetic
@@ -426,7 +439,8 @@ them.
 used: `selection`, `assembly_sequences`, `assembly_length`, `assembly_n50`,
 `assembly_l50`, `fragmented_l50`, `fragmented` (0/1) and, in classifier mode,
 `t_locus`, `t_locus_source` (`t_locus`, `introns` or `busco` for the threshold
-chosen from the ladder, `fragmented_assembly`, `model_unknown_clade` or `model`) and `t_iso`, then `rescue_protein_cov` and
+chosen from the ladder, `fragmented_assembly`, `model_unknown_clade` or `model`) and `t_iso`, `t_rescue` (only where
+it differs from `t_locus`: the threshold of the rescues with a threshold chosen from the ladder), then `rescue_protein_cov` and
 `rescue_protein_introns` (empty when the rescue is off) and `rescued_loci` (the
 number of loci with `primary_protein_rescue`), with the DIAMOND rescue on
 also `rescue_diamond_cov`, `rescue_diamond_taxa`, `rescue_diamond_p` and

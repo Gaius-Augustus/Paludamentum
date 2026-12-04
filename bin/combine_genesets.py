@@ -79,6 +79,11 @@ be chosen afterwards (Paludamentum: combine.t_locus_auto, by the intron F1 again
 without intron hints by BUSCO markers); the main output, the report and the settings keep the run's threshold.
 The run with the chosen threshold passes it as --t-locus with --t-locus-source introns or busco, which the
 settings record as its source.
+The protein, DIAMOND and RNA-Seq rescues keep the threshold they were made for (t_rescue: the run's locus
+threshold, or with --t-locus-source the threshold without --t-locus): in a locus whose best P is below it, a
+rescuable candidate becomes the primary also where a lower ladder threshold would open the locus with a
+candidate of higher P. Otherwise the lower threshold would replace rescued full-length models by weaker ones and
+reject them as isoforms (vertebrate pilot, Dec 2026: 136 of 143 lost complete BUSCOs in one assembly).
 --min-locus, --iso-* and the RNA / protein rule switches have no effect in this mode; --tier-table is refused.
 The model was trained on the keep-all pools of 15 species with gffcompare labels (see conf/ in Paludamentum).
 
@@ -1086,7 +1091,7 @@ def cds_overlap(s, t):
 SPLIT_OVERLAP = {'span': spans_overlap, 'cds': cds_overlap}
 
 
-def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans_overlap):
+def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans_overlap, t_rescue=None):
     """--split-loci: one cluster can hold several genes, because a single long model (e.g. a gene finder's
     fusion of neighbouring genes) chains their CDS spans into one cluster. Members sorted by P as in
     classifier_select. Repeatedly: the best remaining candidate is primary if its P >= t_locus (else the
@@ -1095,16 +1100,22 @@ def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans
     overlap no kept transcript of this gene are the next round.
     overlap: spans_overlap ('span': CDS spans overlap) or cds_overlap ('cds': shared CDS bases, so that genes
     nested in an intron or sharing only the span are separate genes).
+    t_rescue (default and at least t_locus): the threshold of the rescues; a gene whose best candidate is below it
+    takes the best-ranked rescuable candidate as primary if there is one, else the best candidate if it reaches
+    t_locus (a threshold of the ladder below the rescue threshold only adds loci, it does not replace a rescue).
     Sets s['sub'] (gene index within the cluster) on kept structures. The primary of the first gene keeps the
     reason 'primary' / 'primary_protein_rescue', those of further genes get 'primary_split'."""
+    t_rescue = t_locus if t_rescue is None else max(t_rescue, t_locus)
     rest, sub, rank = list(members), 0, 0
     while rest:
         sel = [s for s in rest if s['_ix'] not in unselectable]
-        prim = sel[0] if sel and sel[0]['p_clf'] >= t_locus else None
+        prim = sel[0] if sel and sel[0]['p_clf'] >= t_rescue else None
         rescued = False
         if prim is None:
             prim = next((s for s in sel if s['_ix'] in rescuable), None)
             rescued = prim is not None
+        if prim is None and sel and sel[0]['p_clf'] >= t_locus:
+            prim = sel[0]
         if prim is None:
             break
         rank += 1
@@ -1146,23 +1157,28 @@ def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans
         s['why'] = 'dropped_lone_single_exon' if s['_ix'] in unselectable else 'locus_below_min'
 
 
-def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=frozenset(), split=False):
+def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=frozenset(), split=False,
+                      t_rescue=None):
     """Per locus: candidates ordered by P (ties: input order); the first is primary if its P >= t_locus, the
     others are isoforms if P >= t_iso. Structures in `unselectable` (indices into S) are never selected and
     never primary (--drop-lone-single-exon). A locus below t_locus with structures in `rescuable` (indices
     into S; protein rescue) is kept: the best-ranked of them moves to the front and becomes primary.
     split: a cluster may yield several genes (split_select, --split-loci); False, True / 'span' or 'cds'
-    (the overlap that makes a candidate part of a selected gene, SPLIT_OVERLAP)."""
+    (the overlap that makes a candidate part of a selected gene, SPLIT_OVERLAP).
+    t_rescue (default and at least t_locus): the threshold of the rescues; a locus whose best P is below it is
+    rescued if it has a rescuable structure, else opened by its best structure if that reaches t_locus (the
+    threshold ladder: a lower t_locus adds loci but does not replace a rescued model)."""
+    t_rescue = t_locus if t_rescue is None else max(t_rescue, t_locus)
     overlap = SPLIT_OVERLAP['span' if split is True else split] if split else None
     for s, pi in zip(S, p):
         s['p_clf'] = float(pi)
     for members in by_cl.values():
         members.sort(key=lambda s: (-(-1.0 if s['_ix'] in unselectable else s['p_clf']), s['_ix']))
         if split:
-            split_select(members, t_locus, t_iso, unselectable, rescuable, overlap)
+            split_select(members, t_locus, t_iso, unselectable, rescuable, overlap, t_rescue)
             continue
         prim = members[0]
-        open_locus = prim['_ix'] not in unselectable and prim['p_clf'] >= t_locus
+        open_locus = prim['_ix'] not in unselectable and prim['p_clf'] >= t_rescue
         rescued = False
         if not open_locus:
             res = next((s for s in members if s['_ix'] in rescuable and s['_ix'] not in unselectable), None)
@@ -1170,6 +1186,8 @@ def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=froze
                 members.remove(res)
                 members.insert(0, res)
                 open_locus = rescued = True
+            else:
+                open_locus = prim['_ix'] not in unselectable and prim['p_clf'] >= t_locus
         for r, s in enumerate(members):
             s['rank'] = r + 1
             if s['_ix'] in unselectable:
@@ -1582,6 +1600,12 @@ def main():
                                                  a.t_locus_fragmented if fragmented else None)
         if a.t_locus_source:
             t_locus_source = a.t_locus_source
+        # the rescues keep the threshold they were made for: with a threshold chosen from the ladder
+        # (--t-locus-source) the one the run would have without --t-locus, never below the run's
+        t_rescue = t_locus
+        if a.t_locus_source:
+            t_rescue = max(t_locus, select_t_locus(clf, None, a.unknown_clade,
+                                                   a.t_locus_fragmented if fragmented else None)[0])
         t_iso = a.t_iso if a.t_iso is not None else float(clf['t_iso'])
         if asm is not None:
             print(f'assembly: {asm["n_seqs"]} sequences, {asm["length"]} bp, L50 {asm["l50"]}, N50 {asm["n50"]} bp'
@@ -1611,13 +1635,15 @@ def main():
             with open(os.path.join(a.ladder_dir, 'ladder.tsv'), 'w') as fh:
                 fh.write('t_locus\tgenes\ttranscripts\tfile\n')
                 for t in ladder_thresholds(t_locus, a.t_locus_ladder):
-                    classifier_select(S, by_cl, p, t, t_iso, unselectable, rescuable, split=a.split_loci)
+                    classifier_select(S, by_cl, p, t, t_iso, unselectable, rescuable, split=a.split_loci,
+                                      t_rescue=t_rescue)
                     name = f't{t:g}.gff3'
                     genes, n_tx = write_gene_set(os.path.join(a.ladder_dir, name), by_cl, a.split_loci)
                     fh.write(f'{t:g}\t{genes}\t{n_tx}\t{name}\n')
                     print(f'ladder: t_locus {t:g}: {genes} genes, {n_tx} transcripts', file=sys.stderr)
         # the run's selection last: the main output, the report and the settings follow it
-        classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable, split=a.split_loci)
+        classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable, split=a.split_loci,
+                          t_rescue=t_rescue)
     elif a.split_loci:
         for members in by_cl.values():
             split_decide(members, SPLIT_OVERLAP[a.split_loci], **cfg)
@@ -1639,7 +1665,10 @@ def main():
         rows += [('fragmented_l50', a.fragmented_l50 if a.fragmented_l50 is not None else ''),
                  ('fragmented', int(fragmented))]
         if clf is not None:
-            rows += [('t_locus', t_locus), ('t_locus_source', t_locus_source), ('t_iso', t_iso),
+            rows += [('t_locus', t_locus), ('t_locus_source', t_locus_source), ('t_iso', t_iso)]
+            if t_rescue != t_locus:
+                rows += [('t_rescue', t_rescue)]
+            rows += [
                      ('rescue_protein_cov', a.rescue_protein_cov if a.rescue_protein_cov is not None else ''),
                      ('rescue_protein_introns',
                       a.rescue_protein_introns if a.rescue_protein_cov is not None else ''),

@@ -473,6 +473,10 @@ def test_t_locus_source_is_recorded_and_both_options_need_their_counterparts(syn
     assert len(combine(synth, "src30", "--classifier", str(MODEL), "--t-locus", "0.1", "--t-iso", "0.3")[1]) == 3
     s = read_settings(synth / "src.tsv")
     assert (s["t_locus"], s["t_locus_source"]) == ("0.1", "busco")
+    # a threshold chosen from the ladder: the rescues keep the model's threshold
+    assert s["t_rescue"] == "0.25"
+    combine(synth, "plain", "--classifier", str(MODEL), "--t-locus", "0.1", "--settings", str(synth / "plain.tsv"))
+    assert "t_rescue" not in read_settings(synth / "plain.tsv")
     r = combine(synth, "nolad", "--t-locus-ladder", "0.1", check=False)
     assert r.returncode != 0 and "--t-locus-ladder needs --classifier" in r.stderr
     r = combine(synth, "nosrc", "--classifier", str(MODEL), "--t-locus-source", "busco", check=False)
@@ -955,6 +959,45 @@ def test_split_rescue_and_unselectable_members():
     # nothing open and nothing rescuable: the whole cluster is below the threshold
     cg.classifier_select(S, {0: S[:]}, [0.2, 0.1, 0.1, 0.9], 0.25, 0.3, {3}, split=True)
     assert [s["why"] for s in S] == ["locus_below_min"] * 3 + ["dropped_lone_single_exon"]
+
+
+def test_lower_ladder_threshold_keeps_the_rescue():
+    # the run's 0.25 rescues the protein-supported model 1 (P 0.05) in a locus whose best P is 0.15
+    S = [_s(0, ["tiberius"]), _s(1, ["vipsania"]), _s(2, ["td2"])]
+    p = [0.15, 0.05, 0.02]
+    cg.classifier_select(S, {0: S[:]}, p, 0.25, 0.3, set(), rescuable={1})
+    assert (S[1]["why"], S[1]["rank"]) == ("primary_protein_rescue", 1)
+    # a ladder threshold of 0.1 alone opens the locus with model 0 and rejects the rescued model as an isoform
+    cg.classifier_select(S, {0: S[:]}, p, 0.1, 0.3, set(), rescuable={1})
+    assert (S[0]["why"], S[1]["why"]) == ("primary", "isoform_rejected")
+    # with the run's threshold as t_rescue the rescue stays
+    cg.classifier_select(S, {0: S[:]}, p, 0.1, 0.3, set(), rescuable={1}, t_rescue=0.25)
+    assert (S[1]["why"], S[1]["rank"]) == ("primary_protein_rescue", 1)
+    assert (S[0]["keep"], S[0]["why"]) == (False, "isoform_rejected")
+    # nothing rescuable: the lower threshold opens the locus; below it the locus stays closed
+    cg.classifier_select(S, {0: S[:]}, p, 0.1, 0.3, set(), rescuable=set(), t_rescue=0.25)
+    assert (S[0]["why"], S[0]["rank"]) == ("primary", 1)
+    cg.classifier_select(S, {0: S[:]}, [0.08, 0.05, 0.02], 0.1, 0.3, set(), rescuable=set(), t_rescue=0.25)
+    assert [s["why"] for s in S] == ["locus_below_min"] * 3
+    # best P at or above t_rescue: open as usual, the rescuable model is an isoform by its own P
+    cg.classifier_select(S, {0: S[:]}, [0.3, 0.05, 0.02], 0.1, 0.3, set(), rescuable={1}, t_rescue=0.25)
+    assert (S[0]["why"], S[1]["why"]) == ("primary", "isoform_rejected")
+    # a t_rescue below t_locus counts as t_locus
+    cg.classifier_select(S, {0: S[:]}, p, 0.25, 0.3, set(), rescuable={1}, t_rescue=0.1)
+    assert S[1]["why"] == "primary_protein_rescue"
+
+
+def test_split_lower_ladder_threshold_keeps_the_rescue():
+    # gene 1: models 0 (P 0.15) and 1 (P 0.05, rescuable) overlap; gene 2: model 2 (P 0.12) is disjoint
+    S = [_seg(0, 100, 300), _seg(1, 100, 250), _seg(2, 600, 900)]
+    p = [0.15, 0.05, 0.12]
+    cg.classifier_select(S, {0: S[:]}, p, 0.1, 0.3, set(), rescuable={1}, split=True, t_rescue=0.25)
+    assert (S[1]["why"], S[1]["sub"]) == ("primary_protein_rescue", 0)
+    assert (S[0]["keep"], S[0]["why"]) == (False, "isoform_rejected")
+    assert (S[2]["why"], S[2]["sub"]) == ("primary_split", 1)      # opened by the lower threshold
+    # without t_rescue the lower threshold replaces the rescued model
+    cg.classifier_select(S, {0: S[:]}, p, 0.1, 0.3, set(), rescuable={1}, split=True)
+    assert (S[0]["why"], S[1]["why"], S[2]["why"]) == ("primary", "isoform_rejected", "primary_split")
 
 
 @pytest.fixture
