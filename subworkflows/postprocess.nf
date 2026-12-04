@@ -8,7 +8,8 @@ nextflow.enable.dsl=2
 //   5. hint support, gene set statistics, OMArk, gffcompare,
 //   6. ncRNA genes (ncrna.run): <stem>_with_ncRNA.gff3,
 //   7. GO terms (fantasia.run): <stem>_go.gff3,
-//   8. software versions and report.html.
+//   8. software versions and report.html,
+//   9. GFF3 for ENA (ena.locus_tag_prefix): ena/<stem>.ena.gff3.
 // stem: paludamentum in every mode (paludamentum.gff3 is the final gene set).
 
 include { truthy } from '../lib_nf/functions.nf'
@@ -22,6 +23,7 @@ include { DOWNLOAD_RFAM; BARRNAP; TRNASCAN; CMSCAN; INFERNAL_TO_GFF3; FEELNC; FE
 include { STRINGTIE_MERGE as STRINGTIE_MERGE_ALL } from '../modules/assembly.nf'
 include { FANTASIA_GPU_CHECK; FANTASIA_ANNOTATE; FANTASIA_MERGE; FANTASIA_SUMMARY; FANTASIA_DECORATE as FANTASIA_DECORATE_CODING;
           FANTASIA_DECORATE as FANTASIA_DECORATE_NCRNA } from '../modules/fantasia.nf'
+include { ENA_GFF3 } from '../modules/ena.nf'
 
 // BUSCO lineage with its OrthoDB version (eukaryota -> eukaryota_odb12), or null
 def buscoLineage(value) {
@@ -59,6 +61,26 @@ def checkPostprocessParams(params) {
         def perTask = params.fantasia.proteins_per_task
         if( perTask != null && !(perTask.toString().isInteger() && (perTask as int) >= 0) )
             error "fantasia.proteins_per_task: a whole number >= 0, not '${perTask}'."
+    }
+    def ena = params.ena
+    if( ena.locus_tag_prefix ) {
+        if( !(ena.locus_tag_prefix.toString() ==~ /[A-Z][A-Z0-9]{2,11}/) )
+            error "ena.locus_tag_prefix '${ena.locus_tag_prefix}' is invalid. ENA needs the registered prefix: " +
+                  "3-12 upper-case letters or digits, starting with a letter."
+        if( ena.taxid && !(ena.taxid.toString() ==~ /\d+/) )
+            error "ena.taxid must be an NCBI taxonomy ID (a number), not '${ena.taxid}'."
+        ['seqid_map', 'assembly_report'].each { key ->
+            if( ena[key] && !file(ena[key].toString()).exists() ) error "ena.${key}: no such file: ${ena[key]}"
+        }
+        // null: the default of bin/gff3_to_ena.py
+        [locus_tag_start: 0, locus_tag_step: 1, locus_tag_digits: 0].each { key, min ->
+            def value = ena[key]
+            if( value != null && !(value.toString().isInteger() && (value as int) >= min) )
+                error "ena.${key}: a whole number >= ${min}, not '${value}'."
+        }
+    }
+    else if( ena.taxid || ena.seqid_map || ena.assembly_report ) {
+        log.warn "ena.taxid, ena.seqid_map or ena.assembly_report is set, but no ena.locus_tag_prefix: no ENA GFF3 is written."
     }
 }
 
@@ -223,7 +245,9 @@ workflow POSTPROCESS {
             : proteins.map { f -> [1, f] }
         def annotated = FANTASIA_ANNOTATE(chunks, file(params.fantasia.hf_cache_dir.toString()),
                                           file(params.fantasia.lookup_dir.toString()))
-        def results = FANTASIA_MERGE(inChunkOrder(annotated.results), inChunkOrder(annotated.failed)).results
+        def results = FANTASIA_MERGE(inChunkOrder(annotated.results), inChunkOrder(annotated.failed),
+                                     inChunkOrder(annotated.provenance),
+                                     inChunkOrder(annotated.provenance.map { c -> [c[0], c[2]] })).results
         def summary = FANTASIA_SUMMARY(results)
         fantasia_files = fantasia_files.mix(summary.summary, summary.plot)
         go_files = go_files.mix(FANTASIA_DECORATE_CODING(stem, final_gff3, results).gff3)
@@ -243,6 +267,15 @@ workflow POSTPROCESS {
     }
     def sv = SOFTWARE_VERSIONS(pipeline_lines, versions.collect().ifEmpty([]))
     qc_files = qc_files.mix(sv.tsv)
+
+    // ---- GFF3 for ENA decoupled annotation, from the annotation with ncRNA
+    // genes when there is one
+    if( params.ena.locus_tag_prefix ) {
+        def ena = params.ena
+        ENA_GFF3(stem, ncrna_gff3 != null ? ncrna_gff3 : final_gff3, genome, support, sv.tsv,
+                 ena.seqid_map ? file(ena.seqid_map.toString()) : [],
+                 ena.assembly_report ? file(ena.assembly_report.toString()) : [])
+    }
     if( truthy(params.qc.report) ) {
         def top = fin.gff3.mix(fin.gtf, fin.proteins, fin.cds, go_files)
         if( ncrna_gff3 != null ) top = top.mix(ncrna_gff3)

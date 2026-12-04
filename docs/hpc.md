@@ -111,7 +111,7 @@ the run, so the work directory still needs the peak space of the whole run.
 | `container` | runs in the evidence tools image pinned in `base.config` |
 | `tiberius`, `vipsania`, `drusilla` | runs in that image instead (see [containers.md](containers.md)); never combined with `container` |
 | `postprocess`, `busco`, `feelnc`, `omark`, `fantasia` | post-processing images: compleasm, gffcompare, tRNAscan-SE, Infernal, pybarrnap, the report; BUSCO; FEELnc; OMArk; FANTASIA-Lite (see [postprocessing.md](postprocessing.md)) |
-| `gpu` | needs a GPU; gets `containerOptions = '--nv'` (FANTASIA_ANNOTATE: `--nv` and a bind, set by `withName` in `base.config`) |
+| `gpu` | needs a GPU; gets `containerOptions = '--nv'` |
 | `bigmem` | high memory task, 100 GB by default (also compleasm and BUSCO on the genome, cmscan) |
 | `download` | downloads of SRA reads, OrthoDB partitions, model weights, BUSCO lineages, Rfam and the NCBI taxonomy; runs on the submitting host, which needs internet access (4 CPUs, or all of the host's CPUs when it has fewer; 8 GB). The BUSCO and Rfam downloads also carry the image label `postprocess`, the NCBI taxonomy (built with ete3 for OMArk) the image label `omark`. |
 | `local_only` | tiny task that runs on the submitting host |
