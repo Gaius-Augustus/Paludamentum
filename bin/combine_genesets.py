@@ -52,12 +52,17 @@ candidate with the highest P among them becomes the primary transcript (reason p
 DIAMOND rescue (--rescue-diamond-cov C --rescue-diamond-taxa N --rescue-diamond-p P, off by default): the same
 for a candidate whose best DIAMOND hit covers >= C of the candidate and of the protein, with hits in >= N taxa,
 and whose P reaches P (a lower locus threshold for models of conserved proteins; no intron condition, single
-exons included); reason primary_diamond_rescue. Where both rescues qualify, the candidate with the highest P
-is taken, with the protein rescue's reason if it qualifies for it.
+exons included); reason primary_diamond_rescue. Where both rescues qualify, a candidate of the protein rescue
+is taken first (the one with the highest P), else the DIAMOND candidate with the highest P.
 RNA-Seq rescue (--rescue-rna-introns N --rescue-rna-cov C --rescue-rna-p P, off by default): the same for a
 candidate with at least N introns, all of them supported by RNA-Seq, at least C of its CDS covered by reads
 and P >= P; reason primary_rna_rescue (a candidate that also qualifies for another rescue keeps that reason).
 Needs --introns and --coverage.
+Order of the rescues (rescue_pick): a locus takes a candidate of the protein rescue if it has one, else one of
+the DIAMOND rescue, else one of the RNA-Seq rescue, each time the one with the highest P. An RNA-supported
+candidate is often a partial model cut at a transcript boundary with a higher P than the full-length,
+protein-supported one; taking it first lost complete BUSCOs (vertebrate pilot, Dec 2026: 130 of 135 in one
+assembly).
 Locus split (--split-loci, default cds, classifier and tier-rule selection): a cluster chains overlapping CDS
 spans, so one long model (e.g. a gene finder's fusion of neighbouring genes) can join several genes into one
 cluster, of which only one gene used to be kept (the others rejected or kept as "isoforms" sharing no sequence
@@ -1062,6 +1067,28 @@ def rna_rescuable(s, p, min_introns, min_cov, min_p):
 RESCUE_REASON = {'protein': 'primary_protein_rescue', 'diamond': 'primary_diamond_rescue', 'rna': 'primary_rna_rescue'}
 
 
+RESCUE_ORDER = ('protein', 'diamond', 'rna')
+
+
+def rescue_pick(cands, rescuable):
+    """The rescued model of a locus among cands (in rank order): the best-ranked candidate of the protein rescue,
+    else of the DIAMOND rescue, else of the RNA-Seq rescue (rescuable maps index -> kind; a plain set: protein).
+    None if no candidate qualifies."""
+    if not isinstance(rescuable, dict):
+        return next((s for s in cands if s['_ix'] in rescuable), None)
+    best, best_r = None, len(RESCUE_ORDER) + 1
+    for s in cands:
+        kind = rescuable.get(s['_ix'])
+        if kind is None:
+            continue
+        r = RESCUE_ORDER.index(kind) if kind in RESCUE_ORDER else len(RESCUE_ORDER)
+        if r < best_r:
+            best, best_r = s, r
+            if r == 0:
+                break
+    return best
+
+
 def rescue_reason(rescuable, s):
     """reason of a rescued primary: rescuable maps index -> 'protein' / 'diamond' / 'rna' (a plain set: protein)"""
     kind = rescuable.get(s['_ix']) if isinstance(rescuable, dict) else 'protein'
@@ -1101,7 +1128,7 @@ def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans
     overlap: spans_overlap ('span': CDS spans overlap) or cds_overlap ('cds': shared CDS bases, so that genes
     nested in an intron or sharing only the span are separate genes).
     t_rescue (default and at least t_locus): the threshold of the rescues; a gene whose best candidate is below it
-    takes the best-ranked rescuable candidate as primary if there is one, else the best candidate if it reaches
+    takes the rescued candidate (rescue_pick: protein, DIAMOND, RNA-Seq rescue) as primary if there is one, else the best candidate if it reaches
     t_locus (a threshold of the ladder below the rescue threshold only adds loci, it does not replace a rescue).
     Sets s['sub'] (gene index within the cluster) on kept structures. The primary of the first gene keeps the
     reason 'primary' / 'primary_protein_rescue', those of further genes get 'primary_split'."""
@@ -1112,7 +1139,7 @@ def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans
         prim = sel[0] if sel and sel[0]['p_clf'] >= t_rescue else None
         rescued = False
         if prim is None:
-            prim = next((s for s in sel if s['_ix'] in rescuable), None)
+            prim = rescue_pick(sel, rescuable)
             rescued = prim is not None
         if prim is None and sel and sel[0]['p_clf'] >= t_locus:
             prim = sel[0]
@@ -1162,7 +1189,8 @@ def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=froze
     """Per locus: candidates ordered by P (ties: input order); the first is primary if its P >= t_locus, the
     others are isoforms if P >= t_iso. Structures in `unselectable` (indices into S) are never selected and
     never primary (--drop-lone-single-exon). A locus below t_locus with structures in `rescuable` (indices
-    into S; protein rescue) is kept: the best-ranked of them moves to the front and becomes primary.
+    into S; protein rescue, or a dict index -> kind) is kept: the one of rescue_pick (the best-ranked of the
+    protein rescue, else of the DIAMOND rescue, else of the RNA-Seq rescue) moves to the front and becomes primary.
     split: a cluster may yield several genes (split_select, --split-loci); False, True / 'span' or 'cds'
     (the overlap that makes a candidate part of a selected gene, SPLIT_OVERLAP).
     t_rescue (default and at least t_locus): the threshold of the rescues; a locus whose best P is below it is
@@ -1181,7 +1209,7 @@ def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=froze
         open_locus = prim['_ix'] not in unselectable and prim['p_clf'] >= t_rescue
         rescued = False
         if not open_locus:
-            res = next((s for s in members if s['_ix'] in rescuable and s['_ix'] not in unselectable), None)
+            res = rescue_pick([s for s in members if s['_ix'] not in unselectable], rescuable)
             if res is not None:
                 members.remove(res)
                 members.insert(0, res)

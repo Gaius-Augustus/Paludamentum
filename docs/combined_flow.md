@@ -236,10 +236,10 @@ of its candidates has
 - P >= `combine.rescue_diamond_p` (0.15), a lower locus threshold for models
   of conserved proteins.
 
-Single-exon candidates qualify. The candidate
-with the highest P among those that qualify for either rescue becomes the
-primary transcript (`reason` = `primary_diamond_rescue`, or
-`primary_protein_rescue` if it qualifies for the protein rescue). Missing
+Single-exon candidates qualify. A candidate of the protein rescue goes
+first (the one with the highest P), else the DIAMOND candidate with the
+highest P becomes the primary transcript (`reason` = `primary_diamond_rescue`,
+or `primary_protein_rescue`). Missing
 evidence never qualifies a candidate. `combine.rescue_diamond_cov = null`
 switches it off; `combine_genesets.py` has it off by default
 (`--rescue-diamond-cov C`, `--rescue-diamond-taxa N`, `--rescue-diamond-p P`).
@@ -264,9 +264,15 @@ has
   (`rna_cov`), and
 - P >= `combine.rescue_rna_p` (0.10).
 
-The candidate with the highest P among those that qualify for any rescue
-becomes the primary transcript (`reason` = `primary_rna_rescue`; a candidate
-that also qualifies for the protein or DIAMOND rescue keeps that reason).
+A locus takes a candidate of the protein rescue first, else one of the
+DIAMOND rescue, else the RNA-Seq candidate with the highest P as the primary
+transcript (`reason` = `primary_rna_rescue`; a candidate that also qualifies
+for the protein or DIAMOND rescue keeps that reason). An RNA-supported
+candidate is often a partial model cut at a transcript boundary, with a higher
+P than the full-length, protein-supported model of the locus; when the
+candidate with the highest P of any rescue was taken, the protein-supported
+model was rejected as an isoform (vertebrate pilot replay, Dec 2026,
+GCA_025169545.1: 130 of the 135 BUSCOs no longer complete).
 Missing evidence (a run without intron hints or without a coverage track)
 never qualifies a candidate. `combine.rescue_rna_introns = null` switches it
 off; `combine_genesets.py` has it off by default (`--rescue-rna-introns N
@@ -358,7 +364,7 @@ The protein, DIAMOND and RNA-Seq rescues keep the threshold they were made
 for: the run's own locus threshold (`t_rescue`; in the second run the threshold
 without `--t-locus`, recorded in the settings). A locus whose best probability
 lies between the lower ladder threshold and `t_rescue` still takes its
-best-ranked rescuable candidate as the primary; only a locus without one is
+rescued candidate (protein rescue first, then DIAMOND, then RNA-Seq) as the primary; only a locus without one is
 opened by its best candidate. A lower threshold therefore adds loci but does not
 replace a rescued model. Without this, the best candidate of such a locus
 (typically a partial model with P just above the ladder threshold) became the

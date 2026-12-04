@@ -400,12 +400,17 @@ def methodsHighConfidence(Map ctx, Map run) {
                  "; a locus below the threshold was also kept if one of its models had a best DIAMOND hit covering at " +
                  "least ${run.clfRescueDiamondCov} of the model and of the protein, hits in at least " +
                  "${run.clfRescueDiamondTaxa} taxa and a probability of at least ${run.clfRescueDiamondP} " +
-                 "(the most probable such model)" : '') +
+                 "(the most probable such model)" +
+                 (run.clfRescueCov != null ? ', unless one of its models qualified for the protein rescue' : '') : '') +
              (run.clfRescueRnaIntrons != null ?
                  "; a locus below the threshold was also kept if one of its models had at least " +
                  "${run.clfRescueRnaIntrons} introns, all supported by RNA-Seq, at least ${run.clfRescueRnaCov} of its " +
                  "CDS covered by reads and a probability of at least ${run.clfRescueRnaP} " +
-                 "(the most probable such model)" : '') +
+                 "(the most probable such model)" +
+                 (run.clfRescueCov != null || run.clfRescueDiamondCov != null ?
+                     ', unless one of its models qualified for ' +
+                     joinOr([run.clfRescueCov != null ? 'the protein' : null,
+                             run.clfRescueDiamondCov != null ? 'the DIAMOND' : null]) + ' rescue' : '') : '') +
              splitText(run) +
              (insect ? '; single-exon Tiberius-only models without an identical miniprot model were never selected ' +
                        '(insect run, `--drop-lone-single-exon tiberius`)' : '') + '. ' :

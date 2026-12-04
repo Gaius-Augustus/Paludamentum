@@ -706,13 +706,20 @@ def test_diamond_rescuable_missing_evidence_never_qualifies(key, missing):
     assert not cg.diamond_rescuable(s, 0.9, 0.0, 0, 0.0)
 
 
-def test_selection_diamond_rescue_reason_and_best_ranked_of_both_kinds():
+def test_selection_diamond_rescue_reason_and_protein_rescue_first():
     S = [_s(0, ["tiberius"]), _s(1, ["vipsania"]), _s(2, ["td2"])]
-    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "protein", 2: "diamond"})
-    assert (S[2]["rank"], S[2]["keep"], S[2]["why"]) == (1, True, "primary_diamond_rescue")   # higher P than 1
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={2: "diamond"})
+    assert (S[2]["rank"], S[2]["keep"], S[2]["why"]) == (1, True, "primary_diamond_rescue")
     assert S[0]["why"] == S[1]["why"] == "isoform_rejected"
+    # the protein rescue goes first, also against a DIAMOND candidate of higher P
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "protein", 2: "diamond"})
+    assert (S[1]["rank"], S[1]["keep"], S[1]["why"]) == (1, True, "primary_protein_rescue")
+    assert S[0]["why"] == S[2]["why"] == "isoform_rejected"
     cg.classifier_select(S, {0: S[:]}, [0.20, 0.15, 0.10], 0.25, 0.3, set(), rescuable={1: "protein", 2: "diamond"})
     assert (S[1]["rank"], S[1]["why"]) == (1, "primary_protein_rescue")
+    # within a kind the highest P
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "diamond", 2: "diamond"})
+    assert (S[2]["rank"], S[2]["why"]) == (1, "primary_diamond_rescue")
     # a plain set (the protein rescue alone) keeps its reason
     cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={2})
     assert S[2]["why"] == "primary_protein_rescue"
@@ -786,8 +793,13 @@ def test_selection_rna_rescue_reason_and_precedence_of_earlier_kinds():
     cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "rna"})
     assert (S[1]["rank"], S[1]["keep"], S[1]["why"]) == (1, True, "primary_rna_rescue")
     assert S[0]["why"] == S[2]["why"] == "isoform_rejected"
-    # the best ranked of the kinds wins and gives its reason
+    # the protein and the DIAMOND rescue go before the RNA-Seq rescue, also against a higher P
     cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "protein", 2: "rna"})
+    assert (S[1]["rank"], S[1]["why"]) == (1, "primary_protein_rescue") and S[2]["why"] == "isoform_rejected"
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "diamond", 2: "rna"})
+    assert (S[1]["rank"], S[1]["why"]) == (1, "primary_diamond_rescue")
+    # only RNA-Seq candidates: the highest P
+    cg.classifier_select(S, {0: S[:]}, [0.20, 0.10, 0.15], 0.25, 0.3, set(), rescuable={1: "rna", 2: "rna"})
     assert (S[2]["rank"], S[2]["why"]) == (1, "primary_rna_rescue")
     # an open locus keeps primary
     cg.classifier_select(S, {0: S[:]}, [0.6, 0.1, 0.1], 0.25, 0.3, set(), rescuable={0: "rna"})
@@ -985,6 +997,24 @@ def test_lower_ladder_threshold_keeps_the_rescue():
     # a t_rescue below t_locus counts as t_locus
     cg.classifier_select(S, {0: S[:]}, p, 0.25, 0.3, set(), rescuable={1}, t_rescue=0.1)
     assert S[1]["why"] == "primary_protein_rescue"
+
+
+def test_rescue_pick_order_and_plain_set():
+    S = [_s(0, ["tiberius"]), _s(1, ["vipsania"]), _s(2, ["td2"]), _s(3, ["drusilla"])]
+    assert cg.rescue_pick(S, {}) is None and cg.rescue_pick(S, set()) is None
+    assert cg.rescue_pick(S, {0: "rna", 2: "diamond", 3: "protein"}) is S[3]
+    assert cg.rescue_pick(S, {0: "rna", 1: "diamond", 2: "diamond"}) is S[1]
+    assert cg.rescue_pick(S, {1: "rna", 2: "rna"}) is S[1]
+    assert cg.rescue_pick(S, {2, 3}) is S[2]                       # a plain set: the protein rescue, rank order
+
+
+def test_lower_ladder_threshold_keeps_the_protein_rescue_against_an_rna_candidate():
+    # vertebrate pilot case: the rescued full-length model 1 (P 0.04) and an RNA-supported partial model 0 (P 0.12)
+    S = [_s(0, ["tiberius"]), _s(1, ["vipsania"])]
+    cg.classifier_select(S, {0: S[:]}, [0.12, 0.04], 0.1, 0.25, set(), rescuable={0: "rna", 1: "protein"},
+                         split="cds", t_rescue=0.25)
+    assert (S[1]["why"], S[1]["sub"]) == ("primary_protein_rescue", 0)
+    assert (S[0]["keep"], S[0]["why"]) == (False, "isoform_rejected")
 
 
 def test_split_lower_ladder_threshold_keeps_the_rescue():

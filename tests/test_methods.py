@@ -120,7 +120,10 @@ def test_stub_run_combined_rnaseq(tmp_path: Path) -> None:
     # the RNA-Seq rescue (defaults of base.config: 2 introns, all supported, 1.0 of the CDS covered, P 0.10)
     assert ("a locus below the threshold was also kept if one of its models had at least 2 introns, all supported "
             "by RNA-Seq, at least 1.0 of its CDS covered by reads and a probability of at least 0.10 "
-            "(the most probable such model)") in methods
+            "(the most probable such model), unless one of its models qualified for the protein or the DIAMOND "
+            "rescue") in methods
+    assert ("0.15 (the most probable such model), unless one of its models qualified for the protein "
+            "rescue") in methods
     # the ladder is on by default: the precision rule with 0.5 points, the lower thresholds of the default ladder
     assert ("or a lower threshold (0.2, 0.15, 0.1, 0.05, 0.03, 0.02, 0.01) chosen by the intron hints: the lowest "
             "one whose gene set's introns had a precision at most 0.5 points below that at the model's "
