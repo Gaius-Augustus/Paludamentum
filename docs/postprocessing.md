@@ -23,10 +23,11 @@ the final gene set. `<tool>` below is `tiberius` or `vipsania`.
 | [ncRNA](#ncrna) | `ncrna.run: true` | `ncrna.rfam_dir`, `ncrna.trnascan_high_confidence`, `ncrna.lncrna` |
 | [GO terms](#go-terms-with-fantasia-lite) | `fantasia.run: true` (GPU) | `fantasia.*` |
 | [Report](#report) | always | `qc.report` |
+| [GFF3 for ENA](#gff3-for-ena-submission) | with `ena.locus_tag_prefix` | `ena.*` |
 
 All parameters are in [parameters.md](parameters.md#post-processing-and-quality-control).
 On the command line: `--busco_lineage`, `--reference_annotation`, `--ncrna`,
-`--fantasia`.
+`--fantasia`, `--ena_locus_tag_prefix`, `--ena_taxid`.
 
 ## Sanity filter
 
@@ -268,13 +269,14 @@ only other letter its `fasta_ushuffle` accepts.
 ## GO terms with FANTASIA-Lite
 
 `fantasia.run: true` (GPU, at least 15 GB free GPU memory; commands of
-BRAKER4 `rules/postprocessing/run_fantasia.smk`): ProtT5 embeddings of all
-proteins and GO terms by similarity to the FANTASIA lookup table.
+BRAKER4 `rules/postprocessing/run_fantasia.smk`, FANTASIA-Lite 1.2): ProtT5
+embeddings of all proteins and GO terms by similarity to the FANTASIA lookup
+table.
 
 | Parameter | Content |
 | --- | --- |
-| `fantasia.hf_cache_dir` | Hugging Face cache with `Rostlab/prot_t5_xl_uniref50` (the snapshot with `pytorch_model.bin` is used, as in BRAKER4) |
-| `fantasia.lookup_dir` | `lookup_table.npz`, `annotations.json`, `accessions.json` (Zenodo record 17720428) |
+| `fantasia.hf_cache_dir` | Hugging Face cache with the `Rostlab/prot_t5_xl_uniref50` revision that the image pins (see below): `HF_HOME` (models under `hub/`) or the `hub/` directory itself |
+| `fantasia.lookup_dir` | `lookup_table.npz`, `annotations.json`, `accessions.json` (FANTASIA-Lite V1 lookup bundle, DOI [10.5281/zenodo.19742925](https://doi.org/10.5281/zenodo.19742925)) |
 | `fantasia.min_score` | minimum score of a GO term (0.5) |
 | `fantasia.device` | `cuda` (default) or `cpu` |
 | `fantasia.proteins_per_task` | proteins per `FANTASIA_ANNOTATE` task (default 2000 with `cpu`, one task with `cuda`; `0`: one task) |
@@ -285,12 +287,56 @@ with `Ontology_term` on mRNAs and genes, `qc/fantasia/results.csv`,
 `qc/fantasia/failed_sequences.csv`, `qc/fantasia/fantasia_summary.txt`,
 `qc/fantasia/fantasia_go_terms.tsv`, `qc/fantasia/fantasia_go_categories.png`
 (bar chart of the functional categories; a placeholder figure when no GO term
-reaches `fantasia.min_score`).
-The FANTASIA-Lite image is run by Nextflow; `conf/base.config` binds
-`bin/fantasia_generate_embeddings.py` (BRAKER4's patched embedding script)
-over the image's copy. FANTASIA-Lite was validated by BRAKER4 on A100 GPUs
-only. Give the process a suitable queue in your config (see
+reaches `fantasia.min_score`), `qc/fantasia/model_provenance.yaml` (model
+repository and revision, package versions of the image) and
+`qc/fantasia/run_metadata.yaml` (arguments, timings and sequence counts of
+FANTASIA-Lite; one YAML document per `FANTASIA_ANNOTATE` task).
+
+The image is the Apptainer image that FANTASIA-Lite publishes on GHCR,
+`oras://ghcr.io/cbbio/fantasia-lite:sha-a36aed33328658c50a037e947c0c6bcb377996c8`
+(6.5 GB; FANTASIA-Lite main a36aed3, 1.2.0 with the FAISS lookup backend;
+CUDA 12.8, PyTorch 2.7.1), run by Nextflow with its own
+`generate_embeddings.py`. The image pins the ProtT5 revision it loads
+(`973be27c52ee6474de9c945952a8008aeb2a1a73`); `FANTASIA_ANNOTATE` reads the
+revision from the image and stops before ProtT5 starts if the image is older
+than FANTASIA-Lite 1.1 or `fantasia.hf_cache_dir` lacks that snapshot. The
+task runs offline (`HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`) with the cache
+as `HF_HOME` and without the `PYTHONPATH` of the host, as FANTASIA-Lite's
+own HPC launcher `scripts/fantasia-hpc`. FANTASIA-Lite 1.2 was tested by
+BRAKER4 on an A100 GPU and on the CPU. Give the process a suitable queue in
+your config (see
 [conf/user_hpc_template.config](../conf/user_hpc_template.config)).
+
+Stage the model cache and the lookup bundle once, before the first run:
+
+```bash
+# the image, into the Singularity cache of conf/base.config (or let Nextflow pull it)
+singularity pull fantasia_lite.sif \
+    oras://ghcr.io/cbbio/fantasia-lite:sha-a36aed33328658c50a037e947c0c6bcb377996c8
+# the ProtT5 revision the image pins (about 5 GB)
+HF=/path/to/hf_cache
+mkdir -p "$HF"
+singularity exec --cleanenv -B "$HF" fantasia_lite.sif \
+    env HF_HOME="$HF" /opt/fantasia/venv/bin/python -c \
+    "from transformers import T5Tokenizer, T5EncoderModel; \
+     r = '973be27c52ee6474de9c945952a8008aeb2a1a73'; \
+     T5Tokenizer.from_pretrained('Rostlab/prot_t5_xl_uniref50', revision=r); \
+     T5EncoderModel.from_pretrained('Rostlab/prot_t5_xl_uniref50', revision=r)"
+# the lookup bundle (about 1.8 GB, Zenodo record 21485626)
+mkdir -p /path/to/fantasia_lookup && cd /path/to/fantasia_lookup
+for f in lookup_table.npz annotations.json accessions.json; do
+    wget "https://zenodo.org/records/21485626/files/$f"
+done
+md5sum -c - <<'MD5'
+7ca1ec067808aecde036aa628eb34b5b  lookup_table.npz
+63bf7f93b39f3041366048e17b33a3e7  annotations.json
+f8e93af95f07f7a2c197eeaae82887cc  accessions.json
+MD5
+```
+
+A cache staged for an earlier Paludamentum usually holds this revision
+already (it was `main` of the model repository). The lookup bundle of Zenodo
+record 17720428 has the same three files.
 
 `FANTASIA_GPU_CHECK` (`bin/fantasia_gpu_check.sh`, same labels and so the
 same image and queue as `FANTASIA_ANNOTATE`) probes for a CUDA GPU with at
@@ -331,6 +377,77 @@ On a GPU all proteins run in one task by default; set
 `fantasia.proteins_per_task` there too when the GPU queue has a short time
 limit.
 
+## GFF3 for ENA submission
+
+With `ena.locus_tag_prefix`, `ENA_GFF3` (`modules/ena.nf`,
+`bin/gff3_to_ena.py`, ported from BRAKER4 `scripts/gff3_to_ena.py` at commit
+9ad7352) writes the final annotation (`paludamentum_with_ncRNA.gff3` with
+`ncrna.run`, else `paludamentum.gff3`) as GFF3 for submission to ENA as
+decoupled annotation (Webin-CLI `-context annotation`, `ANALYSIS_TYPE
+DECOUPLED_ANNOTATION`; format: https://ena-docs.readthedocs.io/en/latest/submit/gff3.html).
+
+| Parameter | Content |
+| --- | --- |
+| `ena.locus_tag_prefix` | the locus tag prefix registered with ENA: 3-12 upper-case letters or digits, starting with a letter; the export runs when it is set |
+| `ena.taxid` | NCBI taxonomy ID of the species, written as `##species` |
+| `ena.seqid_map` | TSV: sequence name in the genome, ENA sequence name or accession; needed when the genome was submitted under other names, or when a name contains a `.` that is not a version suffix |
+| `ena.assembly_report` | NCBI assembly report of the submitted assembly (`GCA_*_assembly_report.txt`): sequences are written under their GenBank accessions (unless `ena.seqid_map` names them), and their lengths are checked against the genome |
+| `ena.locus_tag_start`, `ena.locus_tag_step`, `ena.locus_tag_digits` | numbering of the locus tags: genes in genome order from `start` in steps of `step`, zero-padded to `digits` (defaults 10, 10, 0 = as many as needed, at least 6: `PREFIX_000010`, `PREFIX_000020`, ...; a step of 10 leaves room for genes added later). The run stops if the numbers do not fit into the digits |
+
+The export
+
+- keeps only INSDC qualifiers (`locus_tag`, `product`, `transl_table`,
+  `inference`, `codon_start`, `partial`, `pseudo`, `note`, `Dbxref`); every
+  protein has the product `hypothetical protein` and an `inference` of
+  `ab initio prediction:<program>:<version>`, with the program from the
+  source column of the GFF3: `Paludamentum` for the models of the modes with
+  evidence (source `combined`), `Tiberius` or `Vipsania` for a run with one
+  gene finder in mode `abinitio`; the version comes from
+  `qc/software_versions.tsv` (none for a reused result, `<tool>.result`);
+- leaves out complete CDS shorter than 25 amino acids unless their transcript
+  has hint support in `qc/gene_support.tsv` (at least one intron or exon
+  supported). ENA accepts such short CDS only with evidence. In mode
+  `abinitio` there is no hint support, so all of them are left out. Partial
+  CDS are not affected;
+- assigns the locus tags to each gene and all its parts;
+- drops `start_codon`, `stop_codon` and `intron` rows, and includes the stop
+  codon in the CDS;
+- marks models without a start or stop codon in the genome (of
+  `translation_table`) as `partial`, in biological orientation as the ENA
+  GFF3 page specifies (`start` is the 5' end, on the minus strand the higher
+  coordinate). ENA's validator gff3tools reads it this way from version 6.0.0
+  on; gff3tools 5.5.1, bundled with Webin-CLI 11.0.0, accepts the file but
+  adds partial markers of its own on minus-strand partial CDS;
+- names tRNAs `tRNA-Xxx` and leaves out features ENA rejects: tRNAs outside
+  50-150 bp, tRNAs inside a CDS, and rRNAs overlapping a CDS or another rRNA
+  on the same strand;
+- with `ena.assembly_report`, stops if a sequence with features is missing
+  from the assembly or differs in length from it (the annotation must be made
+  on the submitted sequences).
+
+Everything left out is listed in `ena/paludamentum.ena.report.txt`, with
+counts; `ena/paludamentum.ena.ids.tsv` maps the gene and transcript IDs of
+`paludamentum.gff3` to the locus tags. BRAKER4 checked the output of its
+converter with gff3tools 5.5.1 and with gff3tools main (commit ad73ea2).
+
+Submission is done by you:
+
+1. Register the locus tag prefix with ENA.
+2. Submit the assembly first (Webin-CLI `-context genome`); the annotation
+   refers to its sequences.
+3. Write a manifest with `ANALYSIS_TYPE DECOUPLED_ANNOTATION`, `PRIMARY_ID`
+   set to the assembly's GCA accession (the `assembly_accession` line of
+   `paludamentum.ena.report.txt` with `ena.assembly_report`), and `GFF3` set
+   to `paludamentum.ena.gff3`.
+4. Run `webin-cli -context annotation` with `-validate` first, then with
+   `-submit`.
+
+`bin/gff3_to_ena.py` needs only the Python standard library and also
+converts GFF3 files of other pipelines: it keeps their `product`, `note`,
+`inference` and `experiment`, and takes the program for `inference` from
+`--inference-program PROGRAM[:VERSION]` when the source column is `.`
+(`bin/gff3_to_ena.py --help`).
+
 ## Report
 
 `report.html` (`bin/paludamentum_report.py`): the Paludamentum logo, run
@@ -370,6 +487,8 @@ physical size, so the text of all plots is equally large.
     gffcompare.stats                           qc.reference_annotation
     fantasia/                                  fantasia.run
   ncrna/                                       ncrna.run
+  ena/                                         ena.locus_tag_prefix
+    paludamentum.ena.gff3, paludamentum.ena.ids.tsv, paludamentum.ena.report.txt
 ```
 
 ## Checks on real data

@@ -320,6 +320,7 @@ gene set is `paludamentum.gff3`, in every mode.
 | `report.html` | methods, gene set statistics, completeness, evidence support, sanity filter, UTRs, ncRNA, versions and references of the run |
 | `qc/` | sanity filter and UTR reports, gene set statistics and plots, hint support, completeness, OMArk, gffcompare, FANTASIA, software versions, see [docs/postprocessing.md](docs/postprocessing.md#outputs) |
 | `ncrna/` | rRNA, tRNA, Rfam and lncRNA annotations (`ncrna.run`) |
+| `ena/` | the annotation as GFF3 for submission to ENA as decoupled annotation (`ena.locus_tag_prefix`), see [docs/postprocessing.md](docs/postprocessing.md#gff3-for-ena-submission) |
 | `intermediate/combined.gff3` | output of `combine_genesets.py` before the sanity filter |
 | `intermediate/combined.report.tsv` | per-structure report of combine_genesets (tools, tier, decision, features; last column `p_classifier`, the classifier probability of the structure, in classifier mode) |
 | `intermediate/combined.settings.tsv` | assembly statistics (sequences, length, N50, L50), fragmented flag and the locus and isoform thresholds the combine step used, with the source of the locus threshold, and the settings and the number of loci of the protein rescue, and the locus split setting and its number of split-off genes |
@@ -606,18 +607,13 @@ Running without containers, and other setups for experts, are described in
 
 ## License
 
-Artistic License 1.0, see [LICENSE](LICENSE), with three exceptions, each
+Artistic License 1.0, see [LICENSE](LICENSE), with two exceptions, each
 marked in the header of the file:
 
 - Scripts in `bin/` copied from Tiberius stay under its MIT License, see
   [LICENSE-Tiberius](LICENSE-Tiberius).
 - Scripts in `bin/` copied or ported from BRAKER4 stay under its MIT License,
   see [LICENSE-BRAKER4](LICENSE-BRAKER4).
-- `bin/fantasia_generate_embeddings.py` is derived from
-  [FANTASIA-Lite](https://github.com/CBBIO/FANTASIA-Lite) and is under the GNU
-  Affero General Public License v3.0, see
-  [LICENSE-FANTASIA-Lite](LICENSE-FANTASIA-Lite). It is only used when
-  `--fantasia` is on, where it is bound into the FANTASIA-Lite container.
 
 ## Citation
 

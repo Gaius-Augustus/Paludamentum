@@ -181,6 +181,10 @@ def build_parser() -> argparse.ArgumentParser:
     post.add_argument("--fantasia", action="store_true",
                       help="GO terms with FANTASIA-Lite (GPU; needs fantasia.hf_cache_dir and fantasia.lookup_dir "
                            "in the params file): paludamentum_go.gff3.")
+    post.add_argument("--ena_locus_tag_prefix",
+                      help="Locus tag prefix registered with ENA: ena/paludamentum.ena.gff3 for submission as "
+                           "decoupled annotation (other ena.* keys in the params file).")
+    post.add_argument("--ena_taxid", help="NCBI taxonomy ID of the species, written as ##species into the ENA GFF3.")
 
     parser.add_argument("nextflow_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     return parser

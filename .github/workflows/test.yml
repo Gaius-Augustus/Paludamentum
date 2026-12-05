@@ -1,9 +1,9 @@
 name: tests
 
+# Started by hand only (Actions tab, "Run workflow"): no runs on push or pull
+# request. The test suite runs on brain before a merge.
 on:
-  push:
-    branches: [main, drusilla]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   # Launcher and script tests: the oldest supported Python and a current one.

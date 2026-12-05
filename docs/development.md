@@ -82,8 +82,11 @@ reasons). `pytest tests -m "not nextflow"` runs the tests without Nextflow,
 `pytest tests -m nextflow` the stub runs (`NEXTFLOW_BIN=/path/to/nextflow`
 for another Nextflow).
 
-CI runs the same on Python 3.9 and 3.12, and the stub runs on the oldest
-supported Nextflow (25.04.0) and the latest stable release.
+The GitHub workflow `.github/workflows/test.yml` runs the same on Python 3.9
+and 3.12, and the stub runs on the oldest supported Nextflow (25.04.0) and the
+latest stable release. It no longer starts on push or pull request, only by
+hand (Actions tab, "Run workflow"); the suite is run on the cluster before a
+merge.
 
 The stub runs execute `nextflow run main.nf -stub-run -c tests/stub.config` for
 every mode on the tiny inputs in `tests/data`. They check the wiring and the
@@ -131,5 +134,8 @@ smoke tests use `tiberius/test_data/Panthera_pardus` and
         unsupported input combinations and adds the matching model of the
         other gene finder
   - [x] no `recommended` flow of a clade any more (insects run the same flow)
+- [x] FANTASIA-Lite 1.2 from the project's GHCR image (pinned ProtT5
+      revision, no patched embedder) and GFF3 for ENA decoupled annotation
+      (`ena.*`), both from BRAKER4
 - [ ] Benchmarks of `combine_genesets.py` on vertebrate / mammal / insect genomes
 - [ ] `vipsania annotate --finetune_only`, so finetuning can be combined with chunked annotation

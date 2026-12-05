@@ -576,16 +576,18 @@ def test_build_params_tiberius_from_the_command_line(tmp_path: Path, monkeypatch
 
 
 def test_build_params_post_processing_from_the_command_line(tmp_path: Path, monkeypatch):
-    """Nested blocks (qc, ncrna, fantasia) from the command line; their paths are written absolute."""
+    """Nested blocks (qc, ncrna, fantasia, ena) from the command line; their paths are written absolute."""
     monkeypatch.chdir(tmp_path)
     params_file = tmp_path / "in.yaml"
     params_file.write_text(yaml.safe_dump({
         "qc": {"omark": True, "omamer_db": "db/LUCA.h5"},
         "fantasia": {"hf_cache_dir": "~/hf", "lookup_dir": "lookup"},
+        "ena": {"seqid_map": "seqids.tsv", "assembly_report": "GCA_report.txt", "locus_tag_step": 1},
     }))
     _finder, path = launcher.build_params(cli_args(
         "-p", str(params_file), "--genome", str(DATA / "tiny.fa"), "--model", "Fungi",
         "--busco_lineage", "fungi_odb12", "--reference_annotation", "ref.gff3", "--ncrna", "--fantasia",
+        "--ena_locus_tag_prefix", "PALUD", "--ena_taxid", "4932",
     ))
     params = yaml.safe_load(path.read_text())
     assert params["qc"] == {
@@ -595,6 +597,9 @@ def test_build_params_post_processing_from_the_command_line(tmp_path: Path, monk
     assert params["ncrna"] == {"run": True}
     assert params["fantasia"] == {"run": True, "hf_cache_dir": str(Path.home() / "hf"),
                                   "lookup_dir": str(tmp_path / "lookup")}
+    assert params["ena"] == {"seqid_map": str(tmp_path / "seqids.tsv"),
+                             "assembly_report": str(tmp_path / "GCA_report.txt"), "locus_tag_step": 1,
+                             "locus_tag_prefix": "PALUD", "taxid": "4932"}
 
 
 def test_post_processing_flags_do_not_switch_off(tmp_path: Path, monkeypatch):

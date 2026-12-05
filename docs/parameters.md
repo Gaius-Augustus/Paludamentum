@@ -454,7 +454,8 @@ needs a measured accuracy gain (see
 
 The steps after the integration, see [postprocessing.md](postprocessing.md).
 Command line: `--busco_lineage`, `--reference_annotation`, `--ncrna`,
-`--fantasia`; the other keys go into the params file.
+`--fantasia`, `--ena_locus_tag_prefix`, `--ena_taxid`; the other keys go
+into the params file.
 
 | Parameter | Default | Description |
 | --- | --- | --- |
@@ -476,12 +477,17 @@ Command line: `--busco_lineage`, `--reference_annotation`, `--ncrna`,
 | `ncrna.trnascan_high_confidence` | `false` | tRNAscan-SE high-confidence filter (EukHighConfidenceFilter). |
 | `ncrna.lncrna` | `true` | lncRNA with FEELnc (modes with transcripts). |
 | `fantasia.run` | `false` | GO terms with FANTASIA-Lite (GPU), `paludamentum_go.gff3`. |
-| `fantasia.hf_cache_dir` | none | Hugging Face cache with `Rostlab/prot_t5_xl_uniref50` (required with `fantasia.run`). |
-| `fantasia.lookup_dir` | none | `lookup_table.npz`, `annotations.json`, `accessions.json` of Zenodo record 17720428 (required with `fantasia.run`). |
+| `fantasia.hf_cache_dir` | none | Hugging Face cache with the `Rostlab/prot_t5_xl_uniref50` revision that the FANTASIA-Lite image pins (required with `fantasia.run`; see [postprocessing.md](postprocessing.md#go-terms-with-fantasia-lite)). |
+| `fantasia.lookup_dir` | none | `lookup_table.npz`, `annotations.json`, `accessions.json` of the FANTASIA-Lite V1 lookup bundle, DOI 10.5281/zenodo.19742925 (required with `fantasia.run`). |
 | `fantasia.min_score` | `0.5` | Minimum score of a GO term. |
 | `fantasia.device` | `cuda` | `cuda`, or `cpu`: the ProtT5 embeddings on the CPU, no GPU and no GPU probe (much slower; route `FANTASIA_ANNOTATE` to a CPU queue, see [postprocessing.md](postprocessing.md#go-terms-with-fantasia-lite)). |
 | `fantasia.proteins_per_task` | none | Proteins per `FANTASIA_ANNOTATE` task; the tasks run in parallel and `FANTASIA_MERGE` joins their results. None: 2000 with `fantasia.device: cpu`, all proteins in one task with `cuda`; `0`: one task. |
 | `fantasia.additional_params` | none | Appended to `fantasia_pipeline.py`. |
+| `ena.locus_tag_prefix` | none | Locus tag prefix registered with ENA; with it, `ena/paludamentum.ena.gff3` for submission as decoupled annotation (see [postprocessing.md](postprocessing.md#gff3-for-ena-submission)). |
+| `ena.taxid` | none | NCBI taxonomy ID, written as `##species`. |
+| `ena.seqid_map` | none | TSV: sequence name in the genome, ENA sequence name or accession. |
+| `ena.assembly_report` | none | NCBI `GCA_*_assembly_report.txt` of the submitted assembly: GenBank accessions as sequence names, lengths checked. |
+| `ena.locus_tag_start`, `ena.locus_tag_step`, `ena.locus_tag_digits` | `10`, `10`, `0` | Numbering of the locus tags (`0` digits: as many as needed, at least 6). |
 | `tools.gffread`, `tools.compleasm`, `tools.busco`, `tools.gffcompare`, `tools.trnascan`, `tools.cmscan`, `tools.cmpress`, `tools.barrnap`, `tools.omamer`, `tools.omark` | the names on `PATH` in the images | Executables of the post-processing (`--check_tools` checks those of the steps that are on). GenomeTools (`gt`, GFF3 validation of the final files) has no override and is called by name. |
 
 ## Mode

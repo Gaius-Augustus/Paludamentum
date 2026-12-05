@@ -163,7 +163,8 @@ def test_fantasia(ncrna: bool, tmp_path: Path) -> None:
     proc, published = run_pipeline(tmp_path, params)
     assert_ok(proc)
     assert {"paludamentum_go.gff3", "qc/fantasia/results.csv", "qc/fantasia/fantasia_summary.txt",
-            "qc/fantasia/fantasia_go_terms.tsv", "qc/fantasia/fantasia_go_categories.png"} <= published
+            "qc/fantasia/fantasia_go_terms.tsv", "qc/fantasia/fantasia_go_categories.png",
+            "qc/fantasia/model_provenance.yaml", "qc/fantasia/run_metadata.yaml"} <= published
     assert ("paludamentum_with_ncRNA_go.gff3" in published) == ncrna
     # the GPU probe that fails a run without a usable GPU at the start
     assert "FANTASIA_GPU_CHECK" in proc.stdout
@@ -191,7 +192,8 @@ def test_fantasia_proteins_per_task(device: str, per_task, tasks: int, tmp_path:
     assert_ok(proc)
     assert proc.stdout.count("FANTASIA_ANNOTATE (chunk") == tasks
     assert "FANTASIA_MERGE" in proc.stdout
-    assert {"paludamentum_go.gff3", "qc/fantasia/results.csv"} <= published
+    assert {"paludamentum_go.gff3", "qc/fantasia/results.csv", "qc/fantasia/model_provenance.yaml",
+            "qc/fantasia/run_metadata.yaml"} <= published
 
 
 def test_fantasia_proteins_per_task_is_a_whole_number(tmp_path: Path) -> None:
@@ -248,3 +250,66 @@ def test_report_and_statistics_can_be_switched_off(tmp_path: Path) -> None:
     assert not [f for f in published if f.endswith(".png")]
     assert "qc/gene_support.tsv" not in published
     assert {"paludamentum.gff3", "paludamentum.gtf"} <= published
+
+
+# ---------------------------------------------------------------- ENA GFF3
+
+ENA_FILES = {"ena/paludamentum.ena.gff3", "ena/paludamentum.ena.ids.tsv", "ena/paludamentum.ena.report.txt"}
+
+
+def ena_staged(tmp_path: Path) -> set[str]:
+    """The inputs staged in the task directory of ENA_GFF3 (in a stub run the
+    .command.sh holds the stub, so the inputs show what the task was given)."""
+    tasks = [p.parent for p in (tmp_path / "work").rglob(".command.sh")
+             if "paludamentum.ena.report.txt" in p.read_text()]
+    assert len(tasks) == 1, tasks
+    task = tasks[0]
+    return {str(p.relative_to(task)) for p in task.rglob("*")
+            if p.is_symlink() and not p.name.startswith(".")}
+
+
+@pytest.mark.parametrize("ncrna", [False, True], ids=["coding", "with-ncrna"])
+def test_ena_gff3(ncrna: bool, tmp_path: Path) -> None:
+    """ena.locus_tag_prefix: ena/paludamentum.ena.gff3 from the annotation with
+    ncRNA genes when there is one, with hint support, the software versions and
+    the assembly report (tests/test_ena_module.py runs the process itself)."""
+    report = tmp_path / "GCA_000000001.1_assembly_report.txt"
+    report.write_text("# GenBank assembly accession: GCA_000000001.1\n")
+    params = {**COMBINED_RNASEQ, "ena": {"locus_tag_prefix": "PALUD", "taxid": 4932,
+                                         "assembly_report": str(report)}}
+    if ncrna:
+        params["ncrna"] = {"run": True, "rfam_dir": rfam_dir(tmp_path)}
+    proc, published = run_pipeline(tmp_path, params)
+    assert_ok(proc)
+    assert ENA_FILES <= published
+    staged = ena_staged(tmp_path)
+    gff3 = "paludamentum_with_ncRNA.gff3" if ncrna else "paludamentum.gff3"
+    assert {gff3, "support/gene_support.tsv", "versions/software_versions.tsv",
+            f"assembly_report/{report.name}"} <= staged
+    assert not any(s.startswith("seqid_map/") for s in staged)
+
+
+def test_ena_gff3_without_gene_support_in_mode_abinitio(tmp_path: Path) -> None:
+    proc, published = run_pipeline(tmp_path, {**GENEFINDER["tiberius"], "ena": {"locus_tag_prefix": "PALUD"}})
+    assert_ok(proc)
+    assert ENA_FILES <= published
+    assert not any(s.startswith("support/") for s in ena_staged(tmp_path))
+
+
+def test_no_ena_gff3_without_prefix(tmp_path: Path) -> None:
+    proc, published = run_pipeline(tmp_path, {**GENEFINDER["tiberius"], "ena": {"taxid": 4932}})
+    assert_ok(proc)
+    assert not any(f.startswith("ena/") for f in published)
+    assert "no ENA GFF3 is written" in proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize("ena,message", [
+    ({"locus_tag_prefix": "palud"}, "ena.locus_tag_prefix 'palud' is invalid"),
+    ({"locus_tag_prefix": "PALUD", "taxid": "yeast"}, "ena.taxid must be an NCBI taxonomy ID"),
+    ({"locus_tag_prefix": "PALUD", "seqid_map": "/no/such/map.tsv"}, "ena.seqid_map: no such file"),
+    ({"locus_tag_prefix": "PALUD", "locus_tag_step": 0}, "ena.locus_tag_step: a whole number >= 1, not '0'"),
+], ids=["prefix", "taxid", "seqid-map", "step"])
+def test_ena_parameters_are_checked(ena: dict, message: str, tmp_path: Path) -> None:
+    proc, _ = run_pipeline(tmp_path, {**GENEFINDER["tiberius"], "ena": ena})
+    assert proc.returncode != 0
+    assert message in proc.stdout + proc.stderr

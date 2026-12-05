@@ -236,7 +236,15 @@ vipsania:
 #   lncrna: true                 # FEELnc, modes with transcripts
 # fantasia:
 #   run: false                   # GO terms, GPU: paludamentum_go.gff3
-#   hf_cache_dir: /abs/path/hf_cache     # with Rostlab/prot_t5_xl_uniref50
+#   hf_cache_dir: /abs/path/hf_cache     # with the Rostlab/prot_t5_xl_uniref50 revision the image pins
 #   lookup_dir: /abs/path/fantasia_lookup
 #   min_score: 0.5
 #   device: cuda                 # or cpu: no GPU, much slower
+# ena:
+#   locus_tag_prefix: PALUD      # registered with ENA: ena/paludamentum.ena.gff3
+#   taxid: 4932                  # NCBI taxonomy ID, written as ##species
+#   seqid_map: null              # TSV: genome sequence name, ENA name or accession
+#   assembly_report: null        # NCBI GCA_*_assembly_report.txt of the submitted assembly
+#   locus_tag_start: 10
+#   locus_tag_step: 10
+#   locus_tag_digits: 0          # 0: as many as needed, at least 6

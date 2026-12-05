@@ -130,6 +130,8 @@ BLOCK_CLI_KEYS: Dict[str, Tuple[str, str]] = {
     "reference_annotation": ("qc", "reference_annotation"),
     "ncrna": ("ncrna", "run"),
     "fantasia": ("fantasia", "run"),
+    "ena_locus_tag_prefix": ("ena", "locus_tag_prefix"),
+    "ena_taxid": ("ena", "taxid"),
     "varus_species": ("varus", "species"),
     "varus_email": ("varus", "email"),
     "varus_logan": ("varus", "logan"),
@@ -138,6 +140,7 @@ BLOCK_CLI_KEYS: Dict[str, Tuple[str, str]] = {
 BLOCK_PATH_KEYS = (
     ("qc", "busco_download_path"), ("qc", "omamer_db"), ("qc", "ete_taxa_path"), ("qc", "reference_annotation"),
     ("ncrna", "rfam_dir"), ("fantasia", "hf_cache_dir"), ("fantasia", "lookup_dir"),
+    ("ena", "seqid_map"), ("ena", "assembly_report"),
 )
 
 # Tools of the post-processing (params.tools key, description, condition on

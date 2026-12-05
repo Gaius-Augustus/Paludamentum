@@ -11,7 +11,7 @@
 | BUSCO | `docker://ezlabgva/busco:v6.1.0_cv2` | the BUSCO project |
 | FEELnc (lncRNA) | `docker://quay.io/biocontainers/feelnc:0.2--pl526_0` | BioContainers |
 | OMArk and OMAmer | `docker://quay.io/biocontainers/omark:0.4.1--pyh7e72e81_0` | BioContainers |
-| FANTASIA-Lite (GO terms, GPU) | `docker://gaiusaugustus/fantasia-lite:1.0.1` | the FANTASIA-Lite image of BRAKER4 |
+| FANTASIA-Lite (GO terms, GPU) | `oras://ghcr.io/cbbio/fantasia-lite:sha-a36aed33328658c50a037e947c0c6bcb377996c8` | the Apptainer image of the FANTASIA-Lite project (commit a36aed3, 1.2.0 with the FAISS lookup backend) |
 
 The evidence image is Ubuntu 24.04 with every tool pinned: Ubuntu packages
 at fixed versions, release archives checked against their SHA-256, and tools
@@ -31,7 +31,9 @@ as `--assembly-gtf`.
 The post-processing image is micromamba with one environment of pinned
 Bioconda packages (version and build) and compleasm 0.2.9 from its release
 archive, checked against its SHA-256. The BUSCO, FEELnc, OMArk and
-FANTASIA-Lite images are used as their projects publish them, pinned by tag;
+FANTASIA-Lite images are used as their projects publish them, pinned by tag
+(FANTASIA-Lite by the commit tag of its Apptainer image on GHCR, an `oras://`
+URI that Singularity and Apptainer pull directly);
 they are pulled only when their steps are on.
 
 The images are pinned in [conf/base.config](../conf/base.config) through the

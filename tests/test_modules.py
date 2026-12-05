@@ -49,7 +49,7 @@ def test_base_config_reserves_params_threads_by_default():
     assert re.search(r"^\s*cpus\s*=\s*\{\s*params\.threads", text, re.MULTILINE)
 
 
-POSTPROCESS_MODULES = ("finalize.nf", "qc.nf", "completeness.nf", "ncrna.nf", "fantasia.nf")
+POSTPROCESS_MODULES = ("finalize.nf", "qc.nf", "completeness.nf", "ncrna.nf", "fantasia.nf", "ena.nf")
 
 
 def base_config_cpus_by_name():
@@ -138,6 +138,26 @@ def test_fantasia_device_reaches_the_pipeline_and_the_probe():
     assert "--device ${device}" in annotate
     assert "--device cuda" not in annotate
     assert "device == 'cuda' ? 'fantasia_gpu_check.sh'" in annotate
+
+
+def test_fantasia_runs_the_published_image_with_its_own_embedder():
+    """FANTASIA-Lite >= 1.1 from the project's GHCR image, pinned to a commit
+    tag; nothing of bin/ is bound over the image, the label gpu gives --nv; the
+    task reads the ProtT5 revision from the image and runs offline."""
+    text = (ROOT / "conf" / "base.config").read_text()
+    block = text[text.index("withLabel: fantasia {"):]
+    block = block[:block.index("}")]
+    assert re.search(r'container = "oras://ghcr\.io/cbbio/fantasia-lite:sha-[0-9a-f]{40}"', block)
+    annotate = text[text.index("withName: 'FANTASIA_ANNOTATE' {"):]
+    annotate = annotate[:annotate.index("}")]
+    assert "containerOptions" not in annotate
+    module = (ROOT / "modules" / "fantasia.nf").read_text()
+    module = module[module.index("process FANTASIA_ANNOTATE"):module.index("process FANTASIA_MERGE")]
+    assert "/opt/fantasia/venv/bin/python /opt/fantasia/src/fantasia_pipeline.py" in module
+    assert "MODEL_REGISTRY as R; print(R['prot_t5']['revision'])" in module
+    for var in ("HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "HF_HOME=", "unset PYTHONPATH PYTHONHOME"):
+        assert var in module, var
+    assert "opt/fantasia-lite" not in module
 
 
 def test_feelnc_codpot_trains_in_the_task_directory():
