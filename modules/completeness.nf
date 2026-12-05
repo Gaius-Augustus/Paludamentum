@@ -43,6 +43,10 @@ process DOWNLOAD_BUSCO_LINEAGE {
   else
       # under the lock, a .tmp marker is left over from an interrupted download
       rm -f \$lib/*.tmp
+      # compleasm fetches eukaryota_<odb> for the placement of every other lineage, without
+      # dataset.cfg, and marks it done; as the lineage of the run it is then never downloaded
+      # in full (BUSCO needs dataset.cfg), so its marker goes
+      if [ ! -f \$lib/${lineage}/dataset.cfg ]; then rm -f \$lib/${lineage}.done; fi
       compleasm_wrapper.py "\$(command -v ${params.tools.compleasm})" download ${name} --odb ${odb} -L \$lib
       for tarball in \$lib/${lineage}.*.tar.gz; do
           [ -e "\$tarball" ] || continue

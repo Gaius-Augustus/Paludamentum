@@ -49,6 +49,20 @@ Protein rescue (--rescue-protein-cov C --rescue-protein-introns F): a locus whos
 the locus threshold is kept all the same if one of its candidates has at least two CDS exons, a best DIAMOND
 hit that covers >= C of the candidate and of the protein, and protein hints for >= F of its introns; the
 candidate with the highest P among them becomes the primary transcript (reason primary_protein_rescue).
+DIAMOND rescue (--rescue-diamond-cov C --rescue-diamond-taxa N --rescue-diamond-p P, off by default): the same
+for a candidate whose best DIAMOND hit covers >= C of the candidate and of the protein, with hits in >= N taxa,
+and whose P reaches P (a lower locus threshold for models of conserved proteins; no intron condition, single
+exons included); reason primary_diamond_rescue. Where both rescues qualify, a candidate of the protein rescue
+is taken first (the one with the highest P), else the DIAMOND candidate with the highest P.
+RNA-Seq rescue (--rescue-rna-introns N --rescue-rna-cov C --rescue-rna-p P, off by default): the same for a
+candidate with at least N introns, all of them supported by RNA-Seq, at least C of its CDS covered by reads
+and P >= P; reason primary_rna_rescue (a candidate that also qualifies for another rescue keeps that reason).
+Needs --introns and --coverage.
+Order of the rescues (rescue_pick): a locus takes a candidate of the protein rescue if it has one, else one of
+the DIAMOND rescue, else one of the RNA-Seq rescue, each time the one with the highest P. An RNA-supported
+candidate is often a partial model cut at a transcript boundary with a higher P than the full-length,
+protein-supported one; taking it first lost complete BUSCOs (vertebrate pilot, Dec 2026: 130 of 135 in one
+assembly).
 Locus split (--split-loci, default cds, classifier and tier-rule selection): a cluster chains overlapping CDS
 spans, so one long model (e.g. a gene finder's fusion of neighbouring genes) can join several genes into one
 cluster, of which only one gene used to be kept (the others rejected or kept as "isoforms" sharing no sequence
@@ -64,6 +78,17 @@ one gene finder with partial RNA-Seq support, fell below the threshold and were 
 Full-length transcripts (--chains) were not available for the training species, so they enter as a correction
 of P: the log-odds of a structure whose CDS chain lies in one full-length transcript move by
 --chain-logit-full, those of a 'partial' structure by --chain-logit-partial (calibrated on H. sapiens).
+Threshold ladder (--t-locus-ladder T,T,...): the gene sets selected at the run's locus threshold and at each
+lower threshold of the list are written to --ladder-dir (t<T>.gff3, with ladder.tsv), so that the threshold can
+be chosen afterwards (Paludamentum: combine.t_locus_auto, by the intron F1 against the intron hints of the run,
+without intron hints by BUSCO markers); the main output, the report and the settings keep the run's threshold.
+The run with the chosen threshold passes it as --t-locus with --t-locus-source introns or busco, which the
+settings record as its source.
+The protein, DIAMOND and RNA-Seq rescues keep the threshold they were made for (t_rescue: the run's locus
+threshold, or with --t-locus-source the threshold without --t-locus): in a locus whose best P is below it, a
+rescuable candidate becomes the primary also where a lower ladder threshold would open the locus with a
+candidate of higher P. Otherwise the lower threshold would replace rescued full-length models by weaker ones and
+reject them as isoforms (vertebrate pilot, Dec 2026: 136 of 143 lost complete BUSCOs in one assembly).
 --min-locus, --iso-* and the RNA / protein rule switches have no effect in this mode; --tier-table is refused.
 The model was trained on the keep-all pools of 15 species with gffcompare labels (see conf/ in Paludamentum).
 
@@ -81,6 +106,7 @@ import bisect
 import gzip
 import json
 import math
+import os
 import re
 import sys
 from collections import defaultdict
@@ -1017,6 +1043,58 @@ def protein_rescuable(s, min_cov, min_intron_frac):
     return vals[0] >= min_cov and vals[1] >= min_cov and vals[2] >= min_intron_frac
 
 
+def diamond_rescuable(s, p, min_cov, min_taxa, min_p):
+    """Whether a structure qualifies for the DIAMOND rescue of a locus below the locus threshold: a best DIAMOND
+    hit covering >= min_cov of the structure and of the protein, hits in >= min_taxa taxa, and P >= min_p.
+    Missing evidence ('' in the report values) never qualifies."""
+    vals = (s.get('dmd_qcov', ''), s.get('dmd_tcov', ''), s.get('dmd_n_taxa', ''))
+    if any(v == '' or v is None for v in vals):
+        return False
+    return vals[0] >= min_cov and vals[1] >= min_cov and vals[2] >= min_taxa and p >= min_p
+
+
+def rna_rescuable(s, p, min_introns, min_cov, min_p):
+    """Whether a structure qualifies for the RNA-Seq rescue of a locus below the locus threshold: at least
+    min_introns introns, all of them supported by RNA-Seq (rna_frac 1), at least min_cov of its CDS covered by
+    reads, and P >= min_p. Missing evidence ('' in the report values, a run without intron hints or without a
+    coverage track) never qualifies."""
+    vals = (s.get('rna_frac', ''), s.get('rna_cov', ''))
+    if len(s['segs']) - 1 < min_introns or any(v == '' or v is None for v in vals):
+        return False
+    return vals[0] >= 1.0 and vals[1] >= min_cov and p >= min_p
+
+
+RESCUE_REASON = {'protein': 'primary_protein_rescue', 'diamond': 'primary_diamond_rescue', 'rna': 'primary_rna_rescue'}
+
+
+RESCUE_ORDER = ('protein', 'diamond', 'rna')
+
+
+def rescue_pick(cands, rescuable):
+    """The rescued model of a locus among cands (in rank order): the best-ranked candidate of the protein rescue,
+    else of the DIAMOND rescue, else of the RNA-Seq rescue (rescuable maps index -> kind; a plain set: protein).
+    None if no candidate qualifies."""
+    if not isinstance(rescuable, dict):
+        return next((s for s in cands if s['_ix'] in rescuable), None)
+    best, best_r = None, len(RESCUE_ORDER) + 1
+    for s in cands:
+        kind = rescuable.get(s['_ix'])
+        if kind is None:
+            continue
+        r = RESCUE_ORDER.index(kind) if kind in RESCUE_ORDER else len(RESCUE_ORDER)
+        if r < best_r:
+            best, best_r = s, r
+            if r == 0:
+                break
+    return best
+
+
+def rescue_reason(rescuable, s):
+    """reason of a rescued primary: rescuable maps index -> 'protein' / 'diamond' / 'rna' (a plain set: protein)"""
+    kind = rescuable.get(s['_ix']) if isinstance(rescuable, dict) else 'protein'
+    return RESCUE_REASON.get(kind, 'primary_protein_rescue')
+
+
 def spans_overlap(s, t):
     """whether the CDS spans (first to last CDS base) of two structures overlap"""
     return s['segs'][0][0] <= t['segs'][-1][1] and t['segs'][0][0] <= s['segs'][-1][1]
@@ -1040,7 +1118,7 @@ def cds_overlap(s, t):
 SPLIT_OVERLAP = {'span': spans_overlap, 'cds': cds_overlap}
 
 
-def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans_overlap):
+def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans_overlap, t_rescue=None):
     """--split-loci: one cluster can hold several genes, because a single long model (e.g. a gene finder's
     fusion of neighbouring genes) chains their CDS spans into one cluster. Members sorted by P as in
     classifier_select. Repeatedly: the best remaining candidate is primary if its P >= t_locus (else the
@@ -1049,21 +1127,27 @@ def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans
     overlap no kept transcript of this gene are the next round.
     overlap: spans_overlap ('span': CDS spans overlap) or cds_overlap ('cds': shared CDS bases, so that genes
     nested in an intron or sharing only the span are separate genes).
+    t_rescue (default and at least t_locus): the threshold of the rescues; a gene whose best candidate is below it
+    takes the rescued candidate (rescue_pick: protein, DIAMOND, RNA-Seq rescue) as primary if there is one, else the best candidate if it reaches
+    t_locus (a threshold of the ladder below the rescue threshold only adds loci, it does not replace a rescue).
     Sets s['sub'] (gene index within the cluster) on kept structures. The primary of the first gene keeps the
     reason 'primary' / 'primary_protein_rescue', those of further genes get 'primary_split'."""
+    t_rescue = t_locus if t_rescue is None else max(t_rescue, t_locus)
     rest, sub, rank = list(members), 0, 0
     while rest:
         sel = [s for s in rest if s['_ix'] not in unselectable]
-        prim = sel[0] if sel and sel[0]['p_clf'] >= t_locus else None
+        prim = sel[0] if sel and sel[0]['p_clf'] >= t_rescue else None
         rescued = False
         if prim is None:
-            prim = next((s for s in sel if s['_ix'] in rescuable), None)
+            prim = rescue_pick(sel, rescuable)
             rescued = prim is not None
+        if prim is None and sel and sel[0]['p_clf'] >= t_locus:
+            prim = sel[0]
         if prim is None:
             break
         rank += 1
         prim['rank'], prim['keep'], prim['sub'] = rank, True, sub
-        prim['why'] = 'primary_protein_rescue' if rescued else 'primary' if sub == 0 else 'primary_split'
+        prim['why'] = rescue_reason(rescuable, prim) if rescued else 'primary' if sub == 0 else 'primary_split'
         kept = [prim]
         for s in rest:
             if s is prim or not overlap(s, prim):
@@ -1100,30 +1184,38 @@ def split_select(members, t_locus, t_iso, unselectable, rescuable, overlap=spans
         s['why'] = 'dropped_lone_single_exon' if s['_ix'] in unselectable else 'locus_below_min'
 
 
-def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=frozenset(), split=False):
+def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=frozenset(), split=False,
+                      t_rescue=None):
     """Per locus: candidates ordered by P (ties: input order); the first is primary if its P >= t_locus, the
     others are isoforms if P >= t_iso. Structures in `unselectable` (indices into S) are never selected and
     never primary (--drop-lone-single-exon). A locus below t_locus with structures in `rescuable` (indices
-    into S; protein rescue) is kept: the best-ranked of them moves to the front and becomes primary.
+    into S; protein rescue, or a dict index -> kind) is kept: the one of rescue_pick (the best-ranked of the
+    protein rescue, else of the DIAMOND rescue, else of the RNA-Seq rescue) moves to the front and becomes primary.
     split: a cluster may yield several genes (split_select, --split-loci); False, True / 'span' or 'cds'
-    (the overlap that makes a candidate part of a selected gene, SPLIT_OVERLAP)."""
+    (the overlap that makes a candidate part of a selected gene, SPLIT_OVERLAP).
+    t_rescue (default and at least t_locus): the threshold of the rescues; a locus whose best P is below it is
+    rescued if it has a rescuable structure, else opened by its best structure if that reaches t_locus (the
+    threshold ladder: a lower t_locus adds loci but does not replace a rescued model)."""
+    t_rescue = t_locus if t_rescue is None else max(t_rescue, t_locus)
     overlap = SPLIT_OVERLAP['span' if split is True else split] if split else None
     for s, pi in zip(S, p):
         s['p_clf'] = float(pi)
     for members in by_cl.values():
         members.sort(key=lambda s: (-(-1.0 if s['_ix'] in unselectable else s['p_clf']), s['_ix']))
         if split:
-            split_select(members, t_locus, t_iso, unselectable, rescuable, overlap)
+            split_select(members, t_locus, t_iso, unselectable, rescuable, overlap, t_rescue)
             continue
         prim = members[0]
-        open_locus = prim['_ix'] not in unselectable and prim['p_clf'] >= t_locus
+        open_locus = prim['_ix'] not in unselectable and prim['p_clf'] >= t_rescue
         rescued = False
         if not open_locus:
-            res = next((s for s in members if s['_ix'] in rescuable and s['_ix'] not in unselectable), None)
+            res = rescue_pick([s for s in members if s['_ix'] not in unselectable], rescuable)
             if res is not None:
                 members.remove(res)
                 members.insert(0, res)
                 open_locus = rescued = True
+            else:
+                open_locus = prim['_ix'] not in unselectable and prim['p_clf'] >= t_locus
         for r, s in enumerate(members):
             s['rank'] = r + 1
             if s['_ix'] in unselectable:
@@ -1131,7 +1223,7 @@ def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=froze
             elif not open_locus:
                 s['keep'], s['why'] = False, 'locus_below_min'
             elif r == 0:
-                s['keep'], s['why'] = True, 'primary_protein_rescue' if rescued else 'primary'
+                s['keep'], s['why'] = True, rescue_reason(rescuable, s) if rescued else 'primary'
             elif s['p_clf'] >= t_iso:
                 s['keep'], s['why'] = True, 'isoform_classifier'
             else:
@@ -1223,6 +1315,64 @@ def write_transcript_gff3(out, s, gid, tid, rep):
                             f'ID={tid}.start;Parent={tid}'))
         out.write(gff3_line(c, 'combined', 'stop_codon', segs[0][0], segs[0][0] + 2, st, 0,
                             f'ID={tid}.stop;Parent={tid}'))
+
+
+def write_gene_set(path, by_cl, split_loci):
+    """Write the kept structures of every cluster as genes (one per cluster, or with split_loci one per gene
+    index within it), in genome order; GFF3 when the path ends in .gff3 / .gff, GTF otherwise. Sets
+    s['out_tid'] on the written structures and removes it from the others (a previous call may have set it).
+    Returns (genes, transcripts)."""
+    for m in by_cl.values():
+        for s in m:
+            s.pop('out_tid', None)
+    if split_loci:
+        out_genes = defaultdict(list)
+        for cid, m in by_cl.items():
+            for s in m:
+                if s['keep']:
+                    out_genes[(cid, s['sub'])].append(s)
+        gene_order = sorted(out_genes, key=lambda k: (out_genes[k][0]['contig'],
+                                                      min(x['segs'][0][0] for x in out_genes[k]), k))
+    else:
+        out_genes = by_cl
+        gene_order = sorted(by_cl, key=lambda cid: (by_cl[cid][0]['contig'],
+                                                    min(x['segs'][0][0] for x in by_cl[cid])))
+    emit_gff3 = path.lower().endswith(('.gff3', '.gff'))
+    gene_no = n_kept = 0
+    with open(path, 'w') as out:
+        if emit_gff3:
+            out.write('##gff-version 3\n')
+        for cid in gene_order:
+            sel = sorted((s for s in out_genes[cid] if s['keep']), key=lambda s: s['rank'])
+            if not sel:
+                continue
+            gene_no += 1
+            gid = f'g{gene_no}'
+            c, st = sel[0]['contig'], sel[0]['strand']
+            lo = min(min([e[0] for e in s['rep']['exons']] + [s['segs'][0][0]]) for s in sel)
+            hi = max(max([e[1] for e in s['rep']['exons']] + [s['segs'][-1][1]]) for s in sel)
+            if emit_gff3:
+                write_gene_gff3(out, c, st, gid, lo, hi)
+            else:
+                out.write(f'{c}\tcombined\tgene\t{lo}\t{hi}\t.\t{st}\t.\tgene_id "{gid}";\n')
+            for k, s in enumerate(sel, 1):
+                s['out_tid'] = f'{gid}.t{k}'
+                if emit_gff3:
+                    write_transcript_gff3(out, s, gid, s['out_tid'], s['rep'])
+                else:
+                    write_transcript(out, s, gid, s['out_tid'], s['rep'])
+                n_kept += 1
+    return gene_no, n_kept
+
+
+def ladder_thresholds(t_locus, spec):
+    """The thresholds of --t-locus-ladder: the run's locus threshold first, then the listed thresholds below
+    it, highest first, without repeats."""
+    try:
+        listed = {float(x) for x in spec.split(',') if x.strip()}
+    except ValueError:
+        sys.exit(f'--t-locus-ladder: comma-separated numbers, not {spec!r}')
+    return [t_locus] + sorted((t for t in listed if t < t_locus), reverse=True)
 
 
 # ----------------------------------------------------------------------------- main
@@ -1318,12 +1468,37 @@ def main():
                         'hints for --rescue-protein-introns of its introns (see the module docstring) [off]')
     g.add_argument('--rescue-protein-introns', type=float, default=0.5, metavar='F',
                    help='protein rescue: share of the introns of the candidate with protein hints [0.5]')
+    g.add_argument('--rescue-diamond-cov', type=float, metavar='C',
+                   help='DIAMOND rescue: keep a locus below the locus threshold if a candidate has a best DIAMOND '
+                        'hit covering >= C of the candidate and of the protein, hits in --rescue-diamond-taxa taxa '
+                        'and P >= --rescue-diamond-p (see the module docstring) [off]')
+    g.add_argument('--rescue-diamond-taxa', type=int, default=3, metavar='N',
+                   help='DIAMOND rescue: minimum number of taxa with a hit [3]')
+    g.add_argument('--rescue-diamond-p', type=float, default=0.15, metavar='P',
+                   help='DIAMOND rescue: minimum P of the candidate [0.15]')
+    g.add_argument('--rescue-rna-introns', type=int, metavar='N',
+                   help='RNA-Seq rescue: keep a locus below the locus threshold if a candidate has >= N introns, '
+                        'all supported by RNA-Seq, --rescue-rna-cov of its CDS covered by reads and '
+                        'P >= --rescue-rna-p (see the module docstring) [off]')
+    g.add_argument('--rescue-rna-cov', type=float, default=1.0, metavar='C',
+                   help='RNA-Seq rescue: minimum share of the CDS covered by reads [1.0]')
+    g.add_argument('--rescue-rna-p', type=float, default=0.10, metavar='P',
+                   help='RNA-Seq rescue: minimum P of the candidate [0.10]')
     g.add_argument('--split-loci', nargs='?', const='cds', choices=sorted(SPLIT_OVERLAP) + ['none'],
                    metavar='cds|span|none',
                    help='a cluster may yield several genes: candidates that overlap no kept transcript of the '
                         'selected gene are selected again as a locus of their own (classifier or tier rules); '
                         "'cds': no shared CDS base, 'span': no overlap of the CDS spans, 'none': one gene per "
                         'cluster (see the module docstring) [cds]')
+    g.add_argument('--t-locus-source', metavar='LABEL',
+                   help='with --t-locus: the source of the threshold recorded in --settings (e.g. busco) '
+                        "instead of 't_locus'")
+    g.add_argument('--t-locus-ladder', metavar='T,T,...',
+                   help='also write the gene sets selected at the run\'s locus threshold and at each lower '
+                        'threshold of the list to --ladder-dir (t<T>.gff3 and ladder.tsv); the main output keeps '
+                        'the run\'s threshold')
+    g.add_argument('--ladder-dir', default='ladder', metavar='DIR',
+                   help='directory of the --t-locus-ladder gene sets [ladder]')
     g.add_argument('--settings', metavar='TSV',
                    help='write the assembly statistics and the thresholds the selection used (key, value)')
     g.add_argument('--chain-logit-full', type=float, default=CHAIN_LOGIT_FULL, metavar='W',
@@ -1332,6 +1507,10 @@ def main():
     g.add_argument('--chain-logit-partial', type=float, default=CHAIN_LOGIT_PARTIAL, metavar='W',
                    help=f"with --chains: the same for 'partial' chain support [{CHAIN_LOGIT_PARTIAL}]")
     a = ap.parse_args()
+    if a.t_locus_ladder and not a.classifier:
+        sys.exit('--t-locus-ladder needs --classifier')
+    if a.t_locus_source and a.t_locus is None:
+        sys.exit('--t-locus-source needs --t-locus')
 
     clf = None
     clf_drop_se = set()
@@ -1447,6 +1626,14 @@ def main():
     if clf is not None:
         t_locus, t_locus_source = select_t_locus(clf, a.t_locus, a.unknown_clade,
                                                  a.t_locus_fragmented if fragmented else None)
+        if a.t_locus_source:
+            t_locus_source = a.t_locus_source
+        # the rescues keep the threshold they were made for: with a threshold chosen from the ladder
+        # (--t-locus-source) the one the run would have without --t-locus, never below the run's
+        t_rescue = t_locus
+        if a.t_locus_source:
+            t_rescue = max(t_locus, select_t_locus(clf, None, a.unknown_clade,
+                                                   a.t_locus_fragmented if fragmented else None)[0])
         t_iso = a.t_iso if a.t_iso is not None else float(clf['t_iso'])
         if asm is not None:
             print(f'assembly: {asm["n_seqs"]} sequences, {asm["length"]} bp, L50 {asm["l50"]}, N50 {asm["n50"]} bp'
@@ -1458,58 +1645,38 @@ def main():
         p = classifier_predict(clf, classifier_features(S, by_cl))
         if chains is not None:
             p = [chain_adjust(pi, s['chain_support'], a.chain_logit_full, a.chain_logit_partial) for pi, s in zip(p, S)]
-        rescuable = ({s['_ix'] for s in S if protein_rescuable(s, a.rescue_protein_cov, a.rescue_protein_introns)}
-                     if a.rescue_protein_cov is not None else set())
-        classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable, split=a.split_loci)
+        rescuable = ({s['_ix']: 'protein' for s in S
+                      if protein_rescuable(s, a.rescue_protein_cov, a.rescue_protein_introns)}
+                     if a.rescue_protein_cov is not None else {})
+        if a.rescue_diamond_cov is not None:
+            for s, pi in zip(S, p):
+                if s['_ix'] not in rescuable and diamond_rescuable(s, float(pi), a.rescue_diamond_cov,
+                                                                    a.rescue_diamond_taxa, a.rescue_diamond_p):
+                    rescuable[s['_ix']] = 'diamond'
+        if a.rescue_rna_introns is not None:
+            for s, pi in zip(S, p):
+                if s['_ix'] not in rescuable and rna_rescuable(s, float(pi), a.rescue_rna_introns,
+                                                                a.rescue_rna_cov, a.rescue_rna_p):
+                    rescuable[s['_ix']] = 'rna'
+        if a.t_locus_ladder:
+            os.makedirs(a.ladder_dir, exist_ok=True)
+            with open(os.path.join(a.ladder_dir, 'ladder.tsv'), 'w') as fh:
+                fh.write('t_locus\tgenes\ttranscripts\tfile\n')
+                for t in ladder_thresholds(t_locus, a.t_locus_ladder):
+                    classifier_select(S, by_cl, p, t, t_iso, unselectable, rescuable, split=a.split_loci,
+                                      t_rescue=t_rescue)
+                    name = f't{t:g}.gff3'
+                    genes, n_tx = write_gene_set(os.path.join(a.ladder_dir, name), by_cl, a.split_loci)
+                    fh.write(f'{t:g}\t{genes}\t{n_tx}\t{name}\n')
+                    print(f'ladder: t_locus {t:g}: {genes} genes, {n_tx} transcripts', file=sys.stderr)
+        # the run's selection last: the main output, the report and the settings follow it
+        classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable, split=a.split_loci,
+                          t_rescue=t_rescue)
     elif a.split_loci:
         for members in by_cl.values():
             split_decide(members, SPLIT_OVERLAP[a.split_loci], **cfg)
 
-    def cl_pos(cid):
-        m = by_cl[cid]
-        return (m[0]['contig'], min(x['segs'][0][0] for x in m))
-
-    # genes to write: one per cluster, or with --split-loci one per (cluster, gene index within it)
-    if a.split_loci:
-        out_genes = defaultdict(list)
-        for cid, m in by_cl.items():
-            for s in m:
-                if s['keep']:
-                    out_genes[(cid, s['sub'])].append(s)
-        gene_order = sorted(out_genes, key=lambda k: (out_genes[k][0]['contig'],
-                                                      min(x['segs'][0][0] for x in out_genes[k]), k))
-    else:
-        out_genes = by_cl
-        gene_order = sorted(by_cl, key=cl_pos)
-
-    # Output format from the extension: .gff3 / .gff -> GFF3; everything else -> GTF.
-    out_lower = a.out.lower()
-    emit_gff3 = out_lower.endswith('.gff3') or out_lower.endswith('.gff')
-
-    gene_no = n_kept = 0
-    with open(a.out, 'w') as out:
-        if emit_gff3:
-            out.write('##gff-version 3\n')
-        for cid in gene_order:
-            sel = sorted((s for s in out_genes[cid] if s['keep']), key=lambda s: s['rank'])
-            if not sel:
-                continue
-            gene_no += 1
-            gid = f'g{gene_no}'
-            c, st = sel[0]['contig'], sel[0]['strand']
-            lo = min(min([e[0] for e in s['rep']['exons']] + [s['segs'][0][0]]) for s in sel)
-            hi = max(max([e[1] for e in s['rep']['exons']] + [s['segs'][-1][1]]) for s in sel)
-            if emit_gff3:
-                write_gene_gff3(out, c, st, gid, lo, hi)
-            else:
-                out.write(f'{c}\tcombined\tgene\t{lo}\t{hi}\t.\t{st}\t.\tgene_id "{gid}";\n')
-            for k, s in enumerate(sel, 1):
-                s['out_tid'] = f'{gid}.t{k}'
-                if emit_gff3:
-                    write_transcript_gff3(out, s, gid, s['out_tid'], s['rep'])
-                else:
-                    write_transcript(out, s, gid, s['out_tid'], s['rep'])
-                n_kept += 1
+    gene_no, n_kept = write_gene_set(a.out, by_cl, a.split_loci)
 
     if a.report:
         with open(a.report, 'w') as rp:
@@ -1526,11 +1693,22 @@ def main():
         rows += [('fragmented_l50', a.fragmented_l50 if a.fragmented_l50 is not None else ''),
                  ('fragmented', int(fragmented))]
         if clf is not None:
-            rows += [('t_locus', t_locus), ('t_locus_source', t_locus_source), ('t_iso', t_iso),
+            rows += [('t_locus', t_locus), ('t_locus_source', t_locus_source), ('t_iso', t_iso)]
+            if t_rescue != t_locus:
+                rows += [('t_rescue', t_rescue)]
+            rows += [
                      ('rescue_protein_cov', a.rescue_protein_cov if a.rescue_protein_cov is not None else ''),
                      ('rescue_protein_introns',
                       a.rescue_protein_introns if a.rescue_protein_cov is not None else ''),
                      ('rescued_loci', sum(s['why'] == 'primary_protein_rescue' for s in S))]
+            if a.rescue_diamond_cov is not None:
+                rows += [('rescue_diamond_cov', a.rescue_diamond_cov), ('rescue_diamond_taxa', a.rescue_diamond_taxa),
+                         ('rescue_diamond_p', a.rescue_diamond_p),
+                         ('rescued_loci_diamond', sum(s['why'] == 'primary_diamond_rescue' for s in S))]
+            if a.rescue_rna_introns is not None:
+                rows += [('rescue_rna_introns', a.rescue_rna_introns), ('rescue_rna_cov', a.rescue_rna_cov),
+                         ('rescue_rna_p', a.rescue_rna_p),
+                         ('rescued_loci_rna', sum(s['why'] == 'primary_rna_rescue' for s in S))]
         else:
             rows += [('min_locus', a.min_locus)]
         if a.split_loci:
@@ -1555,6 +1733,10 @@ def main():
               f'drop_lone_single_exon={",".join(sorted(clf_drop_se)) or None}'
               + (f' rescue_protein_cov={a.rescue_protein_cov} rescue_protein_introns={a.rescue_protein_introns}'
                  if a.rescue_protein_cov is not None else '')
+              + (f' rescue_diamond_cov={a.rescue_diamond_cov} rescue_diamond_taxa={a.rescue_diamond_taxa}'
+                 f' rescue_diamond_p={a.rescue_diamond_p}' if a.rescue_diamond_cov is not None else '')
+              + (f' rescue_rna_introns={a.rescue_rna_introns} rescue_rna_cov={a.rescue_rna_cov}'
+                 f' rescue_rna_p={a.rescue_rna_p}' if a.rescue_rna_introns is not None else '')
               + (f' split_loci={a.split_loci}' if a.split_loci else '')
               + (f' chain_logit_full={a.chain_logit_full} chain_logit_partial={a.chain_logit_partial}'
                  if chains is not None else ''), file=sys.stderr)
@@ -1583,6 +1765,8 @@ def main():
     print('tier adjustments: ' + ', '.join(f'{k}={v}' for k, v in sorted(adj.items())), file=sys.stderr)
     keys = (['primary', 'primary_protein_rescue', 'isoform_classifier', 'isoform_rejected', 'locus_below_min',
              'dropped_lone_single_exon'] + (['primary_split'] if a.split_loci else [])
+            + (['primary_diamond_rescue'] if a.rescue_diamond_cov is not None else [])
+            + (['primary_rna_rescue'] if a.rescue_rna_introns is not None else [])
             if clf is not None else
             ['primary', 'isoform_tier', 'isoform_chain', 'isoform_drusilla_td2', 'isoform_rejected', 'locus_below_min']
             + (['primary_split'] if a.split_loci else []))

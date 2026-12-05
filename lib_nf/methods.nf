@@ -390,11 +390,27 @@ def methodsHighConfidence(Map ctx, Map run) {
              (run.clfTLocusFragmented != null ?
                  " (${run.clfTLocusFragmented} on a fragmented assembly, one whose L50 exceeds " +
                  "${run.clfFragmentedL50} sequences; `intermediate/combined.settings.tsv` gives the L50 and the threshold of this run)" : '') +
+             buscoThresholdText(run) +
              ", and further models of the locus if theirs reached ${run.clfTIso}" +
              (run.clfRescueCov != null ?
                  "; a locus below the threshold was kept all the same if one of its models had at least two CDS exons, " +
                  "a best DIAMOND hit covering at least ${run.clfRescueCov} of the model and of the protein, and protein " +
                  "hints for at least ${run.clfRescueIntrons} of its introns (the most probable such model)" : '') +
+             (run.clfRescueDiamondCov != null ?
+                 "; a locus below the threshold was also kept if one of its models had a best DIAMOND hit covering at " +
+                 "least ${run.clfRescueDiamondCov} of the model and of the protein, hits in at least " +
+                 "${run.clfRescueDiamondTaxa} taxa and a probability of at least ${run.clfRescueDiamondP} " +
+                 "(the most probable such model)" +
+                 (run.clfRescueCov != null ? ', unless one of its models qualified for the protein rescue' : '') : '') +
+             (run.clfRescueRnaIntrons != null ?
+                 "; a locus below the threshold was also kept if one of its models had at least " +
+                 "${run.clfRescueRnaIntrons} introns, all supported by RNA-Seq, at least ${run.clfRescueRnaCov} of its " +
+                 "CDS covered by reads and a probability of at least ${run.clfRescueRnaP} " +
+                 "(the most probable such model)" +
+                 (run.clfRescueCov != null || run.clfRescueDiamondCov != null ?
+                     ', unless one of its models qualified for ' +
+                     joinOr([run.clfRescueCov != null ? 'the protein' : null,
+                             run.clfRescueDiamondCov != null ? 'the DIAMOND' : null]) + ' rescue' : '') : '') +
              splitText(run) +
              (insect ? '; single-exon Tiberius-only models without an identical miniprot model were never selected ' +
                        '(insect run, `--drop-lone-single-exon tiberius`)' : '') + '. ' :
@@ -417,12 +433,33 @@ def methodsAbInitioCombined(Map ctx, Map run) {
            (run.classifier ?
                'selected with its gradient-boosted tree classifier for runs without evidence, which predicts from the ' +
                'tool agreement, the structure and the locus context of a model the probability that its CDS is correct: ' +
-               "the most probable model of a locus was kept if its probability reached ${run.clfTLocus}, and further " +
+               "the most probable model of a locus was kept if its probability reached ${run.clfTLocus}" +
+               buscoThresholdText(run) + ", and further " +
                "models of the locus if theirs reached ${run.clfTIso}" + splitText(run) +
                (insect ? '; single-exon Tiberius-only models were never selected (insect run, ' +
                          '`--drop-lone-single-exon tiberius`)' : '') + '.' :
                'tiered from their supporting tool set; each locus whose best model reached a tier of ' +
                "${numText(run.minLocus)}${flag} was kept" + splitText(run) + '.')
+}
+
+// The locus threshold from the threshold ladder (combine.t_locus_auto; run.clfTLocusLadder: the lower
+// thresholds, null when it does not apply; run.clfTLocusBy: 'introns' or 'busco') as a clause after the
+// locus threshold.
+def buscoThresholdText(Map run) {
+    if( run.clfTLocusLadder == null ) return ''
+    def lower = run.clfTLocusLadder.split(',').join(', ')
+    return run.clfTLocusBy == 'busco' ?
+        " or a lower threshold (${lower}) chosen by BUSCO markers: the highest threshold whose gene set was at most " +
+        "${run.clfTLocusBuscoTolerance} points less complete (compleasm, protein mode, lineage ${run.buscoLineage}) " +
+        'than the most complete *ab initio* gene set (`qc/locus_threshold_busco.tsv` gives the completeness of each ' +
+        'gene set and the threshold of this run)' :
+        " or a lower threshold (${lower}) chosen by the intron hints: " +
+        (run.clfTLocusRule == 'f1' ? "the one whose gene set's introns had the highest F1 against " :
+             "the lowest one whose gene set's introns had a precision at most ${run.clfTLocusPrecisionDrop} points " +
+             "below that at the model's threshold, against ") +
+        'the RNA-Seq intron hints with at least two reads and the protein intron hints of the run ' +
+        '(`qc/locus_threshold.tsv` gives the intron recall, precision and F1 of each gene set and the threshold ' +
+        'of this run)'
 }
 
 // The locus split (combine.split_loci, run.clfSplitLoci 'cds' / 'span' / null) as a clause of the selection

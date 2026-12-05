@@ -1,5 +1,7 @@
 nextflow.enable.dsl=2
 
+include { proteinsCommand } from '../lib_nf/functions.nf'
+
 // Integrate the four gene sets (Tiberius, Vipsania, revised TD2, Drusilla)
 // with the DIAMOND tables, miniprot/miniprothint protein hints, RNA-Seq
 // coverage/intron hints and, when there are any, full-length transcripts
@@ -16,7 +18,11 @@ nextflow.enable.dsl=2
 // same string carries the protein rescue (--rescue-protein-cov C
 // --rescue-protein-introns F, from params.combine.rescue_protein_*): a locus
 // below the locus threshold is kept if a multi-exon candidate has a
-// full-length protein hit and protein hints for its introns, and the locus
+// full-length protein hit and protein hints for its introns, the DIAMOND
+// rescue (--rescue-diamond-cov C --rescue-diamond-taxa N --rescue-diamond-p P,
+// from params.combine.rescue_diamond_*): such a locus is also kept if a
+// candidate has a near full-length DIAMOND hit with hits in several taxa and a
+// minimum P, and the locus
 // split (--split-loci cds|span, from params.combine.split_loci): candidates
 // that share no CDS base with a selected gene become genes of their own. The
 // assembly statistics and the thresholds used are written to
@@ -36,9 +42,17 @@ nextflow.enable.dsl=2
 // combination (mode abinitio with both gene finders) also passes the
 // placeholder for the miniprot models, the miniprothint hints and the DIAMOND
 // tables of the gene finders, and selects with params.combine.classifier_abinitio.
+//
+// Locus threshold from the threshold ladder (combine.t_locus_auto): a first run
+// with --t-locus-ladder in frag_opts also writes the gene sets of lower locus
+// thresholds (ladder/), LOCUS_THRESHOLD_INTRONS (or, without intron hints,
+// LOCUS_THRESHOLD_BUSCO) chooses one of them, and a second run selects with it
+// (--t-locus T --t-locus-source introns|busco). The first run publishes to
+// intermediate/locus_threshold/ (pubsub), the second to intermediate/ as a run
+// without the option.
 process COMBINE_GENESETS {
   label 'container'
-  publishDir "${params.outdir}/intermediate", pattern: "combined.{gff3,report.tsv,settings.tsv}", mode: 'copy', overwrite: true
+  publishDir { "${params.outdir}/intermediate${pubsub}" }, pattern: "{combined.gff3,combined.report.tsv,combined.settings.tsv,ladder/ladder.tsv}", mode: 'copy', overwrite: true
 
   input:
     path tib_gff
@@ -73,14 +87,21 @@ process COMBINE_GENESETS {
     // further classifier options as one string: --unknown-clade, --t-locus X, --t-iso Y (may be empty)
     val  clf_opts
     // --fragmented-l50 N --t-locus-fragmented T (fragmented-assembly threshold) and
-    // --rescue-protein-cov C --rescue-protein-introns F (protein rescue), each only where it applies, and
-    // --split-loci cds|span|none (locus split, every mode; 'none' when combine.split_loci is null: the script splits by default)
+    // --rescue-protein-cov C --rescue-protein-introns F (protein rescue),
+    // --rescue-diamond-cov C --rescue-diamond-taxa N --rescue-diamond-p P (DIAMOND rescue) and
+    // --rescue-rna-introns N --rescue-rna-cov C --rescue-rna-p P (RNA-Seq rescue), each only where it applies, and
+    // --split-loci cds|span|none (locus split, every mode; 'none' when combine.split_loci is null: the script splits by default),
+    // and in the first run of combine.t_locus_auto --t-locus-ladder T,T,... --ladder-dir ladder
     val  frag_opts
+    // publishDir below intermediate: '' or '/locus_threshold' (first run of combine.t_locus_auto)
+    val  pubsub
 
   output:
     path "combined.gff3",         emit: gff3
     path "combined.report.tsv",   emit: report
     path "combined.settings.tsv", emit: settings
+    // the gene sets of the threshold ladder (t<T>.gff3) with ladder.tsv, only with --t-locus-ladder
+    path "ladder/*", emit: ladder, optional: true
 
   script:
   def drop = insect ? "--drop-lone-single-exon tiberius" : ""
@@ -126,7 +147,125 @@ process COMBINE_GENESETS {
   """
 
   stub:
+  def ladder = frag_opts.toString().contains('--t-locus-ladder')
   """
   touch combined.gff3 combined.report.tsv combined.settings.tsv
+  ${ladder ? "mkdir -p ladder; touch ladder/t0.225.gff3; printf 't_locus\\tgenes\\ttranscripts\\tfile\\n0.225\\t0\\t0\\tt0.225.gff3\\n' > ladder/ladder.tsv" : ''}
+  """
+}
+
+// The locus threshold from intron hints (combine.t_locus_auto in the modes with
+// RNA-Seq / Iso-Seq or protein evidence): locus_threshold_introns.py takes the
+// gene set of the threshold ladder of COMBINE_GENESETS whose introns have the
+// highest F1 against the intron hints of the run: the RNA-Seq / Iso-Seq hints of
+// BAM2HINTS with mult >= 2 and the protein hints of ALN2HINTS (miniprot). Empty
+// placeholders are left out; without any hint the run's threshold stays.
+// rule 'precision' (combine.t_locus_rule, the default) takes instead the lowest
+// threshold whose intron precision against the hints is at most max_drop points
+// (combine.t_locus_precision_drop) below that at the run's threshold.
+process LOCUS_THRESHOLD_INTRONS {
+  label 'container'
+  publishDir "${params.outdir}/qc", pattern: 'locus_threshold.tsv', mode: 'copy', overwrite: true
+
+  input:
+    path ladder, stageAs: 'ladder/*'          // t<T>.gff3 and ladder.tsv
+    path introns, stageAs: 'introns/?/*'      // the intron hints per read type, or the empty placeholder
+    path prot_hints, stageAs: 'protein_hints/*'
+    val  rule                                 // 'precision' or 'f1'
+    val  max_drop                             // rule precision: accepted loss of intron precision in points
+
+  output:
+    path "locus_threshold.tsv", emit: tsv
+    path "t_locus.txt",         emit: t_locus
+
+  script:
+  """
+  rna=""
+  for f in ${introns}; do
+      if [ -s "\$f" ]; then rna="\$rna \$f"; fi
+  done
+  prot=""
+  for f in ${prot_hints}; do
+      if [ -s "\$f" ]; then prot="\$prot \$f"; fi
+  done
+  locus_threshold_introns.py --ladder ladder/ladder.tsv \${rna:+--introns\$rna} \${prot:+--protein-introns\$prot} \\
+      --rule ${rule} --max-precision-drop ${max_drop} --out locus_threshold.tsv > t_locus.txt
+  """
+
+  stub:
+  """
+  head -n 2 ladder/ladder.tsv | tail -n 1 | cut -f 1 > t_locus.txt
+  touch locus_threshold.tsv
+  """
+}
+
+// The locus threshold by marker genes (combine.t_locus_auto in the ab initio
+// combination, which has no intron hints): the BUSCO
+// completeness (compleasm in protein mode, lineage qc.busco_lineage) of the
+// ab initio gene sets and of every gene set of the threshold ladder of
+// COMBINE_GENESETS; choose_locus_threshold.py picks the highest threshold
+// whose gene set is at most `tolerance` points less complete than the most
+// complete ab initio set. Proteins as in PROTEIN_FROM_GFF (isoforms capped,
+// the genetic code of the run), filtered for hmmsearch as for the
+// completeness of the final proteome; every isoform goes in (complete = S + D
+// does not depend on isoforms). The empty placeholder stands for a missing
+// Tiberius gene set.
+process LOCUS_THRESHOLD_BUSCO {
+  label 'postprocess'
+  publishDir "${params.outdir}/qc", pattern: 'locus_threshold_busco.tsv', mode: 'copy', overwrite: true
+
+  input:
+    path ladder, stageAs: 'ladder/*'          // t<T>.gff3 and ladder.tsv
+    path tib_gff, stageAs: 'abinitio/tiberius/*'
+    path vip_gff, stageAs: 'abinitio/vipsania/*'
+    path genome
+    val  lineage
+    path cache
+    val  tolerance
+
+  output:
+    path "locus_threshold_busco.tsv", emit: tsv
+    path "t_locus.txt",               emit: t_locus
+
+  script:
+  def name = lineage.tokenize('_')[0]
+  def odb  = lineage.tokenize('_')[1]
+  // the shell variables of score() below: proteinsCommand writes them into the command as they are
+  def translate = proteinsCommand(params, '"$capped"', genome, '"$faa"')
+  """
+  set -euo pipefail
+  mkdir -p sets
+  # score NAME GENE_SET: compleasm in protein mode -> sets/NAME/summary.txt (none for a set without proteins)
+  score() {
+      capped=sets/\$1.capped
+      faa=sets/\$1.all.faa
+      cap_isoforms_per_gene.py --max 10 "\$2" > "\$capped"
+      ${translate}
+      filter_proteins.py --in "\$faa" --out sets/\$1.faa --max-length 100000 --strip-stop
+      if [ -s sets/\$1.faa ]; then
+          compleasm_wrapper.py "\$(command -v ${params.tools.compleasm})" protein -p sets/\$1.faa -o sets/\$1 \\
+              -t ${task.cpus} -l ${name} --odb ${odb} -L ${cache}/lineages
+          rm -rf sets/\$1/*/hmmer_output
+      fi
+  }
+  ab=()
+  for tool in tiberius vipsania; do
+      for f in abinitio/\$tool/*; do
+          if [ -s "\$f" ]; then score "abinitio_\$tool" "\$f"; ab+=("\$tool=sets/abinitio_\$tool/summary.txt"); fi
+      done
+  done
+  ld=()
+  while IFS=\$'\\t' read -r t genes transcripts file; do
+      score "t\$t" "ladder/\$file"
+      ld+=("\$t=sets/t\$t/summary.txt")
+  done < <(tail -n +2 ladder/ladder.tsv)
+  choose_locus_threshold.py --abinitio "\${ab[@]}" --ladder "\${ld[@]}" --tolerance ${tolerance} \\
+      --out locus_threshold_busco.tsv > t_locus.txt
+  """
+
+  stub:
+  """
+  head -n 2 ladder/ladder.tsv | tail -n 1 | cut -f 1 > t_locus.txt
+  touch locus_threshold_busco.tsv
   """
 }

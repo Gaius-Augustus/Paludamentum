@@ -61,6 +61,21 @@ nextflow.enable.dsl=2
 // conf/combiner_classifier_abinitio_v1.json: tool agreement, structure and
 // locus context; thresholds 0.30 / 0.25). Measured on 31 benchmark species:
 // 49.4 transcript / 63.9 gene F1 against 47.9 / 59.2 for Tiberius alone.
+//
+// Locus threshold from the threshold ladder (combine.t_locus_auto, with the
+// classifier; combine.t_locus overrides it): combine_genesets.py runs once with
+// --t-locus-ladder and writes the gene sets of the run's locus threshold and of
+// the lower thresholds of combine.t_locus_ladder; LOCUS_THRESHOLD_INTRONS takes
+// the one whose introns have the highest F1 against the intron hints of the run
+// (RNA-Seq / Iso-Seq and protein hints), and combine_genesets.py runs again with
+// that threshold. A locus whose best candidate stays below the threshold is
+// dropped with all its candidates, also where the ab initio gene finder had the
+// right model; on genomes unlike the training species of the classifier
+// (protists) this removes many correct genes. The ab initio combination has no
+// intron hints: there LOCUS_THRESHOLD_BUSCO takes the highest threshold whose
+// gene set is at most combine.t_locus_busco_tolerance points less complete in
+// BUSCO markers (compleasm, protein mode, qc.busco_lineage) than the most
+// complete ab initio gene set.
 
 include { GENEFINDER as GENEFINDER_VIPSANIA } from './genefinder.nf'
 include { STRINGTIE_MERGE } from '../modules/assembly.nf'
@@ -75,7 +90,8 @@ include { DIAMOND_MAKEDB;
           DIAMOND_BLASTP_FULL as DIAMOND_TIB; DIAMOND_BLASTP_FULL as DIAMOND_VIP;
           DIAMOND_BLASTP_FULL as DIAMOND_TD2; DIAMOND_BLASTP_FULL as DIAMOND_DRU } from '../modules/diamond.nf'
 include { BAM2COV } from '../modules/rnacov.nf'
-include { COMBINE_GENESETS } from '../modules/combine.nf'
+include { COMBINE_GENESETS; COMBINE_GENESETS as COMBINE_GENESETS_LADDER; LOCUS_THRESHOLD_INTRONS;
+          LOCUS_THRESHOLD_BUSCO } from '../modules/combine.nf'
 include { EMPTY_FILE as NO_CLASSIFIER; EMPTY_FILE as NO_EVIDENCE } from '../modules/util.nf'
 include { hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitOpts; tiberiusModelValue; drusillaSetting; truthy } from '../lib_nf/functions.nf'
 
@@ -102,6 +118,9 @@ workflow HC_COMBINED {
     vip_gff                // channel: Vipsania ab initio GFF when vip_given, else empty
     vip_proteins           // channel: Vipsania protein FASTA when vip_given, else empty
     proteins               // value: false without protein evidence (ab initio combination): no DIAMOND, placeholders for miniprot
+    busco_lineage          // value: the BUSCO lineage of qc.busco_lineage with its OrthoDB version, or null
+    busco_dir              // channel: the lineage directory of BUSCO_CACHE (empty without a lineage)
+    prot_hints             // path: the protein intron hints of ALN2HINTS (miniprot), or the empty placeholder
 
     main:
     // ---- gene finders: Vipsania runs here unless main.nf ran it first
@@ -246,19 +265,66 @@ workflow HC_COMBINED {
     def frag_opts = fragmentedOpts(params_map, clfParam && transcripts && tiberius)
     // protein rescue (combine.rescue_protein_cov / rescue_protein_introns): a locus below the locus
     // threshold is kept if a multi-exon candidate has a full-length protein hit and protein hints for
-    // its introns; with the same classifier only, the one this was measured with
-    def rescue_opts = rescueOpts(params_map, clfParam && transcripts && tiberius)
+    // its introns, and DIAMOND rescue (combine.rescue_diamond_cov / _taxa / _p): also kept if a candidate
+    // has a best DIAMOND hit covering both sequences, hits in several taxa and a minimum P, and RNA-Seq
+    // rescue (combine.rescue_rna_introns / _cov / _p): also kept if a candidate has several introns, all
+    // supported by RNA-Seq, a covered CDS and a minimum P; with the classifier in the modes with
+    // transcripts, with or without Tiberius (measured with Tiberius only)
+    def rescue_opts = rescueOpts(params_map, clfParam && transcripts)
     // locus split (combine.split_loci): candidates that share no CDS base with a selected gene become
     // genes of their own instead of its isoforms; in every mode, with the classifier or the tier rules
     def split_opts = splitOpts(params_map, true)
     def sel_opts = [frag_opts, rescue_opts, split_opts].findAll().join(' ')
 
-    def combined = COMBINE_GENESETS(
-        tib_gff, vip_gff_ch, dru_gtf, td2_gff3,
-        intron_hints, cov_bg, chains,
-        dia_tib, dia_vip, dia_dru, dia_td2,
-        prot_train_gff, miniprot_scored, prot_hc_hints,
-        classifier, CH_GENOME, insect, min_locus, clf_opts, sel_opts)
+    // locus threshold from the threshold ladder (combine.t_locus_auto): needs the classifier; chosen by the
+    // intron hints where the run has RNA-Seq / Iso-Seq or protein evidence, else (ab initio combination) by
+    // BUSCO, which needs a BUSCO lineage; an explicit combine.t_locus wins
+    def c = params_map.combine ?: [:]
+    def auto = truthy(c.t_locus_auto)
+    def byIntrons = transcripts || proteins
+    if( auto && !clfParam ) {
+        log.warn "combine.t_locus_auto needs the classifier (combine.classifier*): the tier rules have no locus threshold."
+        auto = false
+    } else if( auto && c.t_locus != null ) {
+        log.warn "combine.t_locus_auto has no effect while combine.t_locus is set (${c.t_locus})."
+        auto = false
+    } else if( auto && !byIntrons && !busco_lineage ) {
+        log.warn "combine.t_locus_auto without intron hints (ab initio combination) chooses by BUSCO and needs a " +
+                 "BUSCO lineage (qc.busco_lineage); the locus threshold stays the classifier's."
+        auto = false
+    }
+    def combined
+    if( auto ) {
+        def ladder = (c.t_locus_ladder ?: '0.2,0.15,0.1,0.05,0.03,0.02,0.01').toString().replaceAll(/\s+/, '')
+        def tolerance = c.t_locus_busco_tolerance != null ? c.t_locus_busco_tolerance : 1.0
+        def first = COMBINE_GENESETS_LADDER(
+            tib_gff, vip_gff_ch, dru_gtf, td2_gff3,
+            intron_hints, cov_bg, chains,
+            dia_tib, dia_vip, dia_dru, dia_td2,
+            prot_train_gff, miniprot_scored, prot_hc_hints,
+            classifier, CH_GENOME, insect, min_locus, clf_opts,
+            "${sel_opts} --t-locus-ladder ${ladder} --ladder-dir ladder".trim(), '/locus_threshold')
+        def source = byIntrons ? 'introns' : 'busco'
+        def chosen = byIntrons ?
+            LOCUS_THRESHOLD_INTRONS(first.ladder, intron_hints, prot_hints,
+                                    (c.t_locus_rule ?: 'precision').toString(),
+                                    c.t_locus_precision_drop != null ? c.t_locus_precision_drop : 0.5) :
+            LOCUS_THRESHOLD_BUSCO(first.ladder, tib_gff, vip_gff_ch, CH_GENOME, busco_lineage, busco_dir, tolerance)
+        def auto_opts = chosen.t_locus.map { f -> [clf_opts, "--t-locus ${f.text.trim()} --t-locus-source ${source}"].findAll().join(' ') }
+        combined = COMBINE_GENESETS(
+            tib_gff, vip_gff_ch, dru_gtf, td2_gff3,
+            intron_hints, cov_bg, chains,
+            dia_tib, dia_vip, dia_dru, dia_td2,
+            prot_train_gff, miniprot_scored, prot_hc_hints,
+            classifier, CH_GENOME, insect, min_locus, auto_opts, sel_opts, '')
+    } else {
+        combined = COMBINE_GENESETS(
+            tib_gff, vip_gff_ch, dru_gtf, td2_gff3,
+            intron_hints, cov_bg, chains,
+            dia_tib, dia_vip, dia_dru, dia_td2,
+            prot_train_gff, miniprot_scored, prot_hc_hints,
+            classifier, CH_GENOME, insect, min_locus, clf_opts, sel_opts, '')
+    }
 
     emit:
     gff      = combined.gff3

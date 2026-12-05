@@ -323,7 +323,7 @@ gene set is `paludamentum.gff3`, in every mode.
 | `ena/` | the annotation as GFF3 for submission to ENA as decoupled annotation (`ena.locus_tag_prefix`), see [docs/postprocessing.md](docs/postprocessing.md#gff3-for-ena-submission) |
 | `intermediate/combined.gff3` | output of `combine_genesets.py` before the sanity filter |
 | `intermediate/combined.report.tsv` | per-structure report of combine_genesets (tools, tier, decision, features; last column `p_classifier`, the classifier probability of the structure, in classifier mode) |
-| `intermediate/combined.settings.tsv` | assembly statistics (sequences, length, N50, L50), fragmented flag and the locus and isoform thresholds the combine step used, with the source of the locus threshold, and the settings and the number of loci of the protein rescue, and the locus split setting and its number of split-off genes |
+| `intermediate/combined.settings.tsv` | assembly statistics (sequences, length, N50, L50), fragmented flag and the locus and isoform thresholds the combine step used, with the source of the locus threshold, and the settings and the number of loci of the protein, DIAMOND and RNA-Seq rescues, and the locus split setting and its number of split-off genes |
 | `intermediate/tiberius_ab_initio.gff3`, `intermediate/vipsania_ab_initio.gff3` | *ab initio* predictions of each gene finder, before the integration; the files to give to `--result` of a later run |
 | `intermediate/drusilla_orfs.gtf` | Drusilla ORFs on the StringTie assembly |
 | `intermediate/td2.gff3` | revised TD2 ORFs mapped to the genome |

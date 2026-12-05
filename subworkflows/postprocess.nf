@@ -98,6 +98,30 @@ def inChunkOrder(ch) {
     return ch.toSortedList { a, b -> a[0] <=> b[0] }.map { l -> l.collect { c -> c[1] } }
 }
 
+// The directory of the BUSCO lineage for compleasm and BUSCO (the cache
+// directory, params.qc.busco_download_path), with the lineage downloaded once
+// on the submitting host if it is not there yet. main.nf runs this once and
+// passes the directory to HC_COMBINED (combine.t_locus_auto) and POSTPROCESS,
+// so that two downloads never write to the cache at the same time.
+workflow BUSCO_CACHE {
+
+    take:
+    lineage     // value: the lineage with its OrthoDB version (buscoLineage)
+
+    main:
+    def cache = cacheDir(params.qc.busco_download_path, 'busco')
+    def lineages = cache.resolve('lineages')
+    def odb = lineage.tokenize('_')[1]
+    // what compleasm and BUSCO read; compleasm checks the .done markers
+    def ready = ["${lineage}/dataset.cfg", "${lineage}.done", "eukaryota_${odb}.done",
+                 'placement_files.done', 'file_versions.tsv.done'].every { f -> lineages.resolve(f).exists() }
+    def busco_dir = ready ? channel.value(cache) :
+        DOWNLOAD_BUSCO_LINEAGE(lineage, cache).done.map { _d -> cache }
+
+    emit:
+    dir = busco_dir
+}
+
 workflow POSTPROCESS {
 
     take:
@@ -111,6 +135,7 @@ workflow POSTPROCESS {
     asm_long    // channel: StringTie assemblies of Iso-Seq reads (may be empty)
     hints       // channel: hintsfile.gff (empty in mode abinitio)
     run_info    // value: map for the report (version, mode, evidence, genefinder, model, hc)
+    busco_dir   // channel: the BUSCO lineage directory of BUSCO_CACHE (empty without qc.busco_lineage)
 
     main:
     // the final files have the same names in every mode: paludamentum.gff3, paludamentum.gtf, ...
@@ -144,14 +169,6 @@ workflow POSTPROCESS {
     def doBusco     = lineage && truthy(params.qc.busco)
     if( !lineage ) log.info "Completeness assessment off (no qc.busco_lineage)"
     if( doCompleasm || doBusco ) {
-        def cache = cacheDir(params.qc.busco_download_path, 'busco')
-        def lineages = cache.resolve('lineages')
-        def odb = lineage.tokenize('_')[1]
-        // what compleasm and BUSCO read; compleasm checks the .done markers
-        def ready = ["${lineage}/dataset.cfg", "${lineage}.done", "eukaryota_${odb}.done",
-                     'placement_files.done', 'file_versions.tsv.done'].every { f -> lineages.resolve(f).exists() }
-        def busco_dir = ready ? channel.value(cache) :
-            DOWNLOAD_BUSCO_LINEAGE(lineage, cache).done.map { _d -> cache }
         def longest = LONGEST_ISOFORM(stem, final_gff3, genome)
         def busco_proteins = FILTER_BUSCO_PROTEINS(longest.proteins).proteins
         def summaries = [busco_genome: empty, busco_proteins: empty, compleasm_genome: empty, compleasm_proteins: empty]

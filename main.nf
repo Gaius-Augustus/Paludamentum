@@ -16,7 +16,7 @@ include { AB_INITIO } from './subworkflows/ab_initio.nf'
 include { HC_COMBINED } from './subworkflows/hc_combined.nf'
 include { STRINGTIE_ASSEMBLE_MIX; STRINGTIE_ASSEMBLE_ISO as STRINGTIE_ASSEMBLE_CHAINS; ASSEMBLY_HINTS; CONCAT_ASSEMBLIES } from './modules/assembly.nf'
 include { VARUS_INPUT as VARUS_INPUT_MIX } from './modules/varus.nf'
-include { POSTPROCESS; buscoLineage; checkPostprocessParams } from './subworkflows/postprocess.nf'
+include { POSTPROCESS; BUSCO_CACHE; buscoLineage; checkPostprocessParams } from './subworkflows/postprocess.nf'
 
 workflow {
   main:
@@ -110,6 +110,13 @@ workflow {
     // Tiberius, which has table-1 models only, does not run.
     def TABLE = translationTable(params)
     checkPostprocessParams(params)
+    // The BUSCO lineage (qc.busco_lineage) and its directory, downloaded once: for the completeness of the
+    // final annotation (POSTPROCESS) and for the locus threshold by marker genes (HC_COMBINED,
+    // combine.t_locus_auto without intron hints)
+    def BUSCO_LINEAGE = buscoLineage(params.qc?.busco_lineage)
+    def busco_dir = (BUSCO_LINEAGE && (truthy(params.qc?.compleasm) || truthy(params.qc?.busco) ||
+                                       truthy(params.combine?.t_locus_auto))) ?
+        BUSCO_CACHE(BUSCO_LINEAGE).dir : nextflow.Channel.empty()
     if( TABLE != 1 ) {
       log.info "Translation table: ${TABLE} (TD2 -G, Drusilla frame recoding, miniprot -T, Vipsania trained on the genome)"
       if( params.tiberius?.model_cfg )
@@ -312,12 +319,32 @@ workflow {
         clfTLocusFragmented: fragmentedOpts(params, clfModel != null && transcriptMode && runTiberius) ?
                              params.combine.t_locus_fragmented : null,
         // the protein rescue of loci below the locus threshold; null when it does not apply
-        clfRescueCov: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
+        clfRescueCov: rescueOpts(params, clfModel != null && transcriptMode) ?
                       params.combine.rescue_protein_cov : null,
-        clfRescueIntrons: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
+        clfRescueIntrons: rescueOpts(params, clfModel != null && transcriptMode) &&
+                          params.combine.rescue_protein_cov != null ?
                           (params.combine.rescue_protein_introns != null ? params.combine.rescue_protein_introns : 0.5) : null,
+        // the DIAMOND rescue of loci below the locus threshold (same scope); null when it does not apply
+        clfRescueDiamondCov: rescueOpts(params, clfModel != null && transcriptMode) ?
+                             params.combine.rescue_diamond_cov : null,
+        clfRescueDiamondTaxa: params.combine?.rescue_diamond_taxa != null ? params.combine.rescue_diamond_taxa : 3,
+        clfRescueDiamondP: params.combine?.rescue_diamond_p != null ? params.combine.rescue_diamond_p : 0.15,
+        // the RNA-Seq rescue of loci below the locus threshold (same scope); null when it does not apply
+        clfRescueRnaIntrons: rescueOpts(params, clfModel != null && transcriptMode) ?
+                             params.combine.rescue_rna_introns : null,
+        clfRescueRnaCov: params.combine?.rescue_rna_cov != null ? params.combine.rescue_rna_cov : 1.0,
+        clfRescueRnaP: params.combine?.rescue_rna_p != null ? params.combine.rescue_rna_p : 0.10,
         // the locus split ('cds' / 'span'); null when it does not apply
         clfSplitLoci: splitValue(params, true),
+        // the locus threshold from the threshold ladder: the lower thresholds it may choose and how it chooses
+        // ('introns', or 'busco' in the ab initio combination); null when it does not apply
+        clfTLocusLadder: (clfModel != null && truthy(params.combine?.t_locus_auto) && params.combine?.t_locus == null &&
+                          (transcriptMode || MODE == 'proteins' || BUSCO_LINEAGE)) ?
+                         (params.combine.t_locus_ladder ?: '0.2,0.15,0.1,0.05,0.03,0.02,0.01').toString().replaceAll(/\s+/, '') : null,
+        clfTLocusBy: (transcriptMode || MODE == 'proteins') ? 'introns' : 'busco',
+        clfTLocusRule: (params.combine?.t_locus_rule ?: 'precision').toString(),
+        clfTLocusPrecisionDrop: params.combine?.t_locus_precision_drop != null ? params.combine.t_locus_precision_drop : 0.5,
+        clfTLocusBuscoTolerance: params.combine?.t_locus_busco_tolerance != null ? params.combine.t_locus_busco_tolerance : 1.0,
     ]
     def version = workflow.manifest.version ?: 'unknown'
     file("${outdir}/citations.md").text = citationsText(run, version)
@@ -376,7 +403,8 @@ workflow {
       def hc = HC_COMBINED(
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           empty_file, empty_file, empty_file, empty_file,
-          tib.gff, empty_file, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), false
+          tib.gff, empty_file, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), false,
+          BUSCO_LINEAGE, busco_dir, empty_file
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -406,7 +434,8 @@ workflow {
       def hc = HC_COMBINED(
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           pe.proteindb, pe.scored_gff, pe.prot_traingff, pe.prot_hc_hints,
-          tib.gff, tib_prot, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), true
+          tib.gff, tib_prot, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), true,
+          BUSCO_LINEAGE, busco_dir, pe.prot_hints
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -535,7 +564,8 @@ workflow {
           pe.proteindb, pe.scored_gff, pe.prot_traingff, pe.prot_hc_hints,
           runTiberius ? ab.gff : empty_file, runTiberius ? ab_prot : empty_file, params, true,
           runTiberius, !runTiberius,
-          runTiberius ? nextflow.Channel.empty() : ab.gff, runTiberius ? nextflow.Channel.empty() : ab_prot, true
+          runTiberius ? nextflow.Channel.empty() : ab.gff, runTiberius ? nextflow.Channel.empty() : ab_prot, true,
+          BUSCO_LINEAGE, busco_dir, pe.prot_hints
       )
 
       final_gff = hc.gff
@@ -590,6 +620,6 @@ workflow {
           hc: combinedMode ? 'combined' : null,
       ]
       POSTPROCESS(final_gff, inp.genome, genome_chunks, post_prefix, genefinder_versions, MODE,
-                  asm_short, asm_long, hints, runInfo)
+                  asm_short, asm_long, hints, runInfo, busco_dir)
     }
 }
