@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from test_postprocess_stub_run import COMBINED_PROTEINS, COMBINED_RNASEQ, busco_cache
-from test_stub_run import BOTH_FINDERS, NEXTFLOW, assert_ok, run_pipeline
+from test_stub_run import BOTH_FINDERS, EVIDENCE, NEXTFLOW, assert_ok, run_pipeline
 
 pytestmark = [
     pytest.mark.nextflow,
@@ -148,3 +148,39 @@ def test_default_runs_the_ladder_and_combine_twice(tmp_path: Path) -> None:
     assert names.count("HC_COMBINED:COMBINE_GENESETS") == 1
     assert "qc/locus_threshold.tsv" in published and "intermediate/locus_threshold/ladder/ladder.tsv" in published
     assert "combine.t_locus_auto" not in proc.stdout + proc.stderr          # no warning where it applies
+
+
+def test_mixed_mode_has_no_ladder_by_default(tmp_path: Path) -> None:
+    """Mixed mode (short and Iso-Seq reads): the ladder is off unless combine.t_locus_auto_mixed is set (on the
+    benchmark the run's own threshold was the most accurate one in every mixed run). One combine run, no
+    threshold file, no threshold wording, no warning."""
+    proc, published = run_pipeline(tmp_path, {**BOTH_FINDERS, **EVIDENCE["mixed"]})
+    assert_ok(proc)
+    assert "Running mode: mixed" in proc.stdout
+    names = processes(tmp_path)
+    assert names.count("HC_COMBINED:COMBINE_GENESETS") == 1
+    assert not [n for n in names if "LOCUS_THRESHOLD" in n or n.endswith("COMBINE_GENESETS_LADDER")]
+    assert not [f for f in published if "locus_threshold" in f]
+    assert "combine.t_locus_auto" not in proc.stdout + proc.stderr
+    methods = (tmp_path / "out" / "methods.md").read_text()
+    assert "chosen by the intron hints" not in methods and "a lower threshold" not in methods
+
+
+def test_mixed_mode_runs_the_ladder_when_asked(tmp_path: Path) -> None:
+    """combine.t_locus_auto_mixed true: the ladder as in the other evidence modes; combine.t_locus_auto false
+    still switches it off."""
+    proc, published = run_pipeline(tmp_path, {**BOTH_FINDERS, **EVIDENCE["mixed"],
+                                              "combine": {"t_locus_auto_mixed": True}})
+    assert_ok(proc)
+    names = processes(tmp_path)
+    assert names.count("HC_COMBINED:COMBINE_GENESETS_LADDER") == 1
+    assert names.count("HC_COMBINED:LOCUS_THRESHOLD_INTRONS") == 1
+    assert names.count("HC_COMBINED:COMBINE_GENESETS") == 1
+    assert "qc/locus_threshold.tsv" in published
+    assert "chosen by the intron hints" in (tmp_path / "out" / "methods.md").read_text()
+    other = tmp_path / "off"
+    other.mkdir()
+    proc, published = run_pipeline(other, {**BOTH_FINDERS, **EVIDENCE["mixed"],
+                                           "combine": {"t_locus_auto": False, "t_locus_auto_mixed": True}})
+    assert_ok(proc)
+    assert not [n for n in processes(other) if "LOCUS_THRESHOLD" in n or n.endswith("COMBINE_GENESETS_LADDER")]

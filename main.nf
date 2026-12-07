@@ -3,7 +3,7 @@ nextflow.enable.dsl=2
 include { CONCAT_HINTS; EMPTY_FILE } from './modules/util.nf'
 include { PROTEIN_FROM_GFF } from './modules/genefinder.nf'
 include { MERGE_BAMS as MERGE_BAMS_ALL } from './modules/rnaseq.nf'
-include { translationTable; inferMode; normalizeMode; resolveGenefinder; genefinderEnabled; asList; gtfFiles; varusInputs; hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitValue; truthy } from './lib_nf/functions.nf'
+include { translationTable; inferMode; normalizeMode; resolveGenefinder; genefinderEnabled; asList; gtfFiles; varusInputs; hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitValue; tLocusAuto; truthy } from './lib_nf/functions.nf'
 include { citationsText } from './lib_nf/citations.nf'
 include { methodsText } from './lib_nf/methods.nf'
 
@@ -338,7 +338,7 @@ workflow {
         clfSplitLoci: splitValue(params, true),
         // the locus threshold from the threshold ladder: the lower thresholds it may choose and how it chooses
         // ('introns', or 'busco' in the ab initio combination); null when it does not apply
-        clfTLocusLadder: (clfModel != null && truthy(params.combine?.t_locus_auto) && params.combine?.t_locus == null &&
+        clfTLocusLadder: (clfModel != null && tLocusAuto(params, MODE == 'mixed') && params.combine?.t_locus == null &&
                           (transcriptMode || MODE == 'proteins' || BUSCO_LINEAGE)) ?
                          (params.combine.t_locus_ladder ?: '0.2,0.15,0.1,0.05,0.03,0.02,0.01').toString().replaceAll(/\s+/, '') : null,
         clfTLocusBy: (transcriptMode || MODE == 'proteins') ? 'introns' : 'busco',
@@ -404,7 +404,7 @@ workflow {
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           empty_file, empty_file, empty_file, empty_file,
           tib.gff, empty_file, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), false,
-          BUSCO_LINEAGE, busco_dir, empty_file
+          BUSCO_LINEAGE, busco_dir, empty_file, false
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -435,7 +435,7 @@ workflow {
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           pe.proteindb, pe.scored_gff, pe.prot_traingff, pe.prot_hc_hints,
           tib.gff, tib_prot, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), true,
-          BUSCO_LINEAGE, busco_dir, pe.prot_hints
+          BUSCO_LINEAGE, busco_dir, pe.prot_hints, MODE == 'mixed'
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -565,7 +565,7 @@ workflow {
           runTiberius ? ab.gff : empty_file, runTiberius ? ab_prot : empty_file, params, true,
           runTiberius, !runTiberius,
           runTiberius ? nextflow.Channel.empty() : ab.gff, runTiberius ? nextflow.Channel.empty() : ab_prot, true,
-          BUSCO_LINEAGE, busco_dir, pe.prot_hints
+          BUSCO_LINEAGE, busco_dir, pe.prot_hints, MODE == 'mixed'
       )
 
       final_gff = hc.gff

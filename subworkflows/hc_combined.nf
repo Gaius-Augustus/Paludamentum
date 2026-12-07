@@ -93,7 +93,7 @@ include { BAM2COV } from '../modules/rnacov.nf'
 include { COMBINE_GENESETS; COMBINE_GENESETS as COMBINE_GENESETS_LADDER; LOCUS_THRESHOLD_INTRONS;
           LOCUS_THRESHOLD_BUSCO } from '../modules/combine.nf'
 include { EMPTY_FILE as NO_CLASSIFIER; EMPTY_FILE as NO_EVIDENCE } from '../modules/util.nf'
-include { hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitOpts; tiberiusModelValue; drusillaSetting; truthy } from '../lib_nf/functions.nf'
+include { hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitOpts; tLocusAuto; tiberiusModelValue; drusillaSetting; truthy } from '../lib_nf/functions.nf'
 
 workflow HC_COMBINED {
 
@@ -121,6 +121,7 @@ workflow HC_COMBINED {
     busco_lineage          // value: the BUSCO lineage of qc.busco_lineage with its OrthoDB version, or null
     busco_dir              // channel: the lineage directory of BUSCO_CACHE (empty without a lineage)
     prot_hints             // path: the protein intron hints of ALN2HINTS (miniprot), or the empty placeholder
+    mixed                  // value: true in mixed mode (short and Iso-Seq reads): the threshold ladder needs combine.t_locus_auto_mixed
 
     main:
     // ---- gene finders: Vipsania runs here unless main.nf ran it first
@@ -278,9 +279,10 @@ workflow HC_COMBINED {
 
     // locus threshold from the threshold ladder (combine.t_locus_auto): needs the classifier; chosen by the
     // intron hints where the run has RNA-Seq / Iso-Seq or protein evidence, else (ab initio combination) by
-    // BUSCO, which needs a BUSCO lineage; an explicit combine.t_locus wins
+    // BUSCO, which needs a BUSCO lineage; an explicit combine.t_locus wins; off in mixed mode unless
+    // combine.t_locus_auto_mixed is set (tLocusAuto)
     def c = params_map.combine ?: [:]
-    def auto = truthy(c.t_locus_auto)
+    def auto = tLocusAuto(params_map, mixed as boolean)
     def byIntrons = transcripts || proteins
     if( auto && !clfParam ) {
         log.warn "combine.t_locus_auto needs the classifier (combine.classifier*): the tier rules have no locus threshold."

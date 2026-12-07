@@ -19,6 +19,18 @@ def truthy(v) {
     return v?.toString()?.trim()?.toLowerCase() in ['true', '1', 'yes', 'y', 'on']
 }
 
+// The locus threshold from the threshold ladder (combine.t_locus_auto) for a
+// run: on by default, but in mixed mode (short and Iso-Seq reads) only with
+// combine.t_locus_auto_mixed. On the benchmark (Dec 2026, 13 mixed runs, every
+// gene set of the ladder scored) the run's own threshold was the most accurate
+// one in every run, and the ladder lowered the gene F1 by 1.9 points.
+def tLocusAuto(Map p, boolean mixed) {
+    def c = p.combine ?: [:]
+    if( !truthy(c.t_locus_auto) )
+        return false
+    return mixed ? truthy(c.t_locus_auto_mixed) : true
+}
+
 // NCBI translation table of the nuclear genome (params.translation_table,
 // default 1). The tables listed are those every step handles: TD2 (-G),
 // Drusilla (--translation-table), miniprot (-T), Vipsania (trained from
