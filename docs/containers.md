@@ -6,7 +6,7 @@
 | Tiberius | `docker://gaiusaugustus/tiberius:<version>` | `Dockerfile` in the Tiberius repository |
 | Vipsania | `docker://gaiusaugustus/vipsania:<version>` | `Dockerfile` in the Vipsania repository |
 | Drusilla ORFs (step 4 of the combined HC flow) | `docker://gaiusaugustus/drusilla:<version>` | `docker/Dockerfile` in the Drusilla repository |
-| pyVARUS (`RUN_PYVARUS`, only with `varus.run`) | `docker://gaiusaugustus/pyvarus:v2.2.1` | `docker/Dockerfile` in the pyVARUS repository |
+| pyVARUS (`RUN_PYVARUS`, only with `varus.run`) | `docker://gaiusaugustus/pyvarus:v2.3.0` | `docker/Dockerfile` in the pyVARUS repository |
 | rustar-aligner and SAMtools (`RUSTAR_INDEX`, `RUSTAR_MAP`, only with `rnaseq_aligner: rustar`) | `docker://gaiusaugustus/rustar:0.2.0-32fbbc1` | `containers/rustar/Dockerfile` in the BRAKER4 repository |
 | post-processing: compleasm, GffCompare, tRNAscan-SE, Infernal, pybarrnap, gene set statistics, report | `docker://gaiusaugustus/paludamentum-postprocess:0.1.2` | [docker/postprocess/Dockerfile](../docker/postprocess/Dockerfile) |
 | BUSCO | `docker://ezlabgva/busco:v6.1.0_cv2` | the BUSCO project |

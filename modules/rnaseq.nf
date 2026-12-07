@@ -1,5 +1,5 @@
 nextflow.enable.dsl=2
-include { minIntronOption } from '../lib_nf/functions.nf'
+include { minIntronOption; maxIntronOption } from '../lib_nf/functions.nf'
 
 process HISAT2_BUILD {
   label 'container', 'bigmem'
@@ -37,10 +37,12 @@ process HISAT2_MAP_SINGLE {
   // 12-21 % of the intron hints and did not improve gene F1 (pyVARUS
   // benchmark, T. rubripes and B. taurus, 2026-10-03).
   // params.min_intron_len: --min-intronlen (HISAT2's default 20; main.nf
-  // refuses a value below 20 with HISAT2).
+  // refuses a value below 20 with HISAT2). The longest intron
+  // (maxIntronLen: max_intron_len, the clade's value or 500000):
+  // --max-intronlen.
   script:
   """
-  ${params.tools.hisat2} -x ${idxdir}/genome -U ${reads} -p ${task.cpus} ${minIntronOption(params, 'hisat2')} \
+  ${params.tools.hisat2} -x ${idxdir}/genome -U ${reads} -p ${task.cpus} ${minIntronOption(params, 'hisat2')} ${maxIntronOption(params, 'hisat2')} \
     | ${params.tools.samtools} sort -@ ${task.cpus} -o "${reads.simpleName}.bam"
   """
 
@@ -60,7 +62,7 @@ process HISAT2_MAP_PAIRED {
 
   script:
   """
-  ${params.tools.hisat2} -x ${idxdir}/genome -1 ${reads[0]} -2 ${reads[1]} -p ${task.cpus} ${minIntronOption(params, 'hisat2')} \
+  ${params.tools.hisat2} -x ${idxdir}/genome -1 ${reads[0]} -2 ${reads[1]} -p ${task.cpus} ${minIntronOption(params, 'hisat2')} ${maxIntronOption(params, 'hisat2')} \
     | ${params.tools.samtools} sort -@ ${task.cpus} -o "${sample}.bam"
   """
 
@@ -156,7 +158,13 @@ def rustarGenomeBytes(idxdir) {
 // index for the second), as a coordinate-sorted BAM with the XS strand tag on
 // spliced reads (--outSAMstrandField intronMotif, needed by StringTie, by the
 // strand fix and by bam2hints). params.min_intron_len: --alignIntronMin (a
-// shorter gap is aligned as a deletion; rustar's default 21).
+// shorter gap is aligned as a deletion; rustar's default 21). The longest
+// intron (maxIntronLen: max_intron_len, the clade's value or 500000):
+// --alignIntronMax and --alignMatesGapMax. Without them rustar searches a
+// window of 589,824 bp: on chromosome-level genomes (200,000 read pairs, one
+// pass, 16 threads) it took 242 s against 10 s with 20,000 bp (Stentor
+// coeruleus) and 290 s against 28 s (Paramecium bursaria), and the junctions
+// that the wide window added were all longer than 20 kb.
 // rustar writes no unmapped reads into the BAM, so samtools flagstat would
 // always report 100 % mapped: the alignment rate for min_alignment_rate is
 // the share of reads (pairs) that rustar placed on the genome, from its
@@ -194,6 +202,7 @@ process RUSTAR_MAP {
       --twopassMode Basic \\
       --outSAMtype BAM SortedByCoordinate \\
       --outSAMstrandField intronMotif ${minIntronOption(params, 'rustar')} \\
+      ${maxIntronOption(params, 'rustar')} \\
       --outBAMcompression 6 \\
       --limitBAMsortRAM ${sortRam} \\
       --outFileNamePrefix rustar_out/
@@ -334,13 +343,16 @@ workflow MERGE_BAMS {
 // The BAM is coordinate-sorted (MERGE_BAMS). params.min_intron_len: introns
 // from that length (--minintronlen; bam2hints' default 32 drops every
 // alignment with a gap of 15 to 31 bp); gaps up to 14 bp are still closed as
-// deletions (--maxgaplen 14). Also for the Iso-Seq alignments.
+// deletions (--maxgaplen 14). The longest intron (maxIntronLen:
+// max_intron_len, the clade's value or 500000): --maxintronlen, an alignment
+// with a longer gap is dropped (bam2hints' default 350000). Also for the
+// Iso-Seq alignments.
 process BAM2HINTS {
   label 'container', 'bigmem'
   input: path bam; path genome
   output: path "${bam.simpleName}.hints.gff", emit: hints
   script: """
-  ${params.tools.bam2hints} --intronsonly ${minIntronOption(params, 'bam2hints')} --in=${bam} --out=introns.temp
+  ${params.tools.bam2hints} --intronsonly ${minIntronOption(params, 'bam2hints')} ${maxIntronOption(params, 'bam2hints')} --in=${bam} --out=introns.temp
   filterIntronsFindStrand.pl ${genome} introns.temp --score > "${bam.simpleName}.hints.gff"
   """
 

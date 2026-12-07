@@ -99,7 +99,7 @@ TOP_LEVEL_CLI_KEYS = (
     "rnaseq_single", "rnaseq_paired", "rnaseq_bam", "rnaseq_varus",
     "rnaseq_sra_single", "rnaseq_sra_paired", "isoseq", "isoseq_bam", "isoseq_sra", "isoseq_varus", "mixed_varus",
     "stringtie", "rnaseq_stringtie", "isoseq_stringtie", "chains", "mode", "scoring_matrix", "translation_table",
-    "rnaseq_aligner", "min_intron_len",
+    "rnaseq_aligner", "min_intron_len", "max_intron_len",
 )
 # NCBI translation tables every step handles (lib_nf/functions.nf translationTables).
 TRANSLATION_TABLES = (1, 6, 10, 15, 29, 30)
@@ -108,6 +108,10 @@ TRANSLATION_TABLES = (1, 6, 10, 15, 29, 30)
 RNASEQ_ALIGNERS = ("hisat2", "rustar")
 MIN_INTRON_RANGE = (15, 38)
 HISAT2_MIN_INTRON = 20
+# params.max_intron_len: its lower bound, and the value without it and without one of the clade in the HC table
+# (lib_nf/functions.nf maxIntronMin, maxIntronDefault)
+MAX_INTRON_MIN = 20
+MAX_INTRON_DEFAULT = 500000
 # Post-processing keys of the command line are nested: see BLOCK_CLI_KEYS.
 GENEFINDER_CLI_KEYS: Dict[str, Tuple[str, ...]] = {
     "tiberius": ("model_cfg", "model_dir", "result", "min_split_size", "max_files", "max_parallel", "batch_size",
@@ -515,6 +519,8 @@ def cli_overrides(args, genefinder: str) -> Dict:
 SHORT_READ_KEYS = ("rnaseq_paired", "rnaseq_single", "rnaseq_bam", "rnaseq_sra_paired", "rnaseq_sra_single",
                    "rnaseq_varus", "rnaseq_stringtie", "stringtie")
 ISOSEQ_KEYS = ("isoseq", "isoseq_bam", "isoseq_sra", "isoseq_varus", "isoseq_stringtie")
+# short reads that the pipeline aligns itself (with rnaseq_aligner)
+SHORT_FASTQ_KEYS = ("rnaseq_single", "rnaseq_paired", "rnaseq_sra_single", "rnaseq_sra_paired")
 MODES = ("abinitio", "proteins", "rnaseq", "isoseq", "mixed")
 MODE_HELP = (
     "Default run, the one the pipeline is designed for: genome + proteins + RNA-Seq (mode rnaseq).\n"
@@ -614,6 +620,78 @@ def min_intron_len(params: Dict):
     return value
 
 
+def _checked_max_intron(raw, what: str, params: Dict) -> int:
+    """A max_intron_len value as an int, or SystemExit that names its source (what)."""
+    shortest = min_intron_len(params)
+    lowest = max(MAX_INTRON_MIN, shortest + 1) if shortest is not None else MAX_INTRON_MIN
+    try:
+        value = None if isinstance(raw, bool) else int(str(raw).strip())
+    except ValueError:
+        value = None
+    if value is None or value < lowest:
+        raise SystemExit(f"{what}: '{raw}' is not supported; the longest intron in bp, a whole number of at least "
+                         f"{MAX_INTRON_MIN}" + (f" and greater than min_intron_len {shortest}." if shortest is not None
+                                                else "."))
+    return value
+
+
+def max_intron_len(params: Dict):
+    """params.max_intron_len as an int, None if unset, or SystemExit for a value below 20 or not above
+    min_intron_len."""
+    raw = params.get("max_intron_len")
+    if raw is None or str(raw).strip().lower() in ("", "null"):
+        return None
+    return _checked_max_intron(raw, "max_intron_len", params)
+
+
+def hc_clade(params: Dict, root: str | Path | None = None) -> Tuple[str | None, Dict | None]:
+    """The clade of the gene finder model in the HC table (params.hc_table, else conf/hc_genes.yaml), as
+    hcClade in lib_nf/functions.nf: the target_species of the Tiberius model configuration, then the
+    Vipsania model (a clade name or one of the clade's vipsania_models), case ignored. Returns (the clade name
+    in the table's spelling, its entry), or (the first name looked up, None) when it is not listed, or
+    (None, None) without a model. A table that cannot be read gives no entry; main.nf reports it."""
+    tib = params.get("tiberius") if isinstance(params.get("tiberius"), dict) else {}
+    vip = params.get("vipsania") if isinstance(params.get("vipsania"), dict) else {}
+    candidates: List[str] = []
+    if tib.get("model_cfg"):
+        species = tiberius_target_species(tib["model_cfg"])
+        if species:
+            candidates.append(species)
+    if vip.get("model") and str(vip["model"]).strip():
+        candidates.append(str(vip["model"]).strip())
+    if not candidates:
+        return None, None
+    table_path = params.get("hc_table") or pipeline_paths(root)[0] / "conf" / "hc_genes.yaml"
+    try:
+        table = yaml.safe_load(Path(os.path.expandvars(str(table_path))).expanduser().read_text())
+    except (OSError, yaml.YAMLError):
+        table = None
+    clades = table.get("clades") if isinstance(table, dict) else None
+    if isinstance(clades, dict):
+        for name in candidates:
+            key = name.lower()
+            for clade, entry in clades.items():
+                models = entry.get("vipsania_models") if isinstance(entry, dict) else None
+                if str(clade).lower() == key or (isinstance(models, list)
+                                                 and any(str(m).lower() == key for m in models)):
+                    return str(clade), entry if isinstance(entry, dict) else {}
+    return candidates[0], None
+
+
+def resolved_max_intron_len(params: Dict, root: str | Path | None = None) -> Tuple[int, str]:
+    """The longest intron of the run as main.nf resolves it (maxIntronSetting in lib_nf/functions.nf), and its
+    source: params.max_intron_len ('max_intron_len'), else max_intron_len of the clade in the HC table
+    ('clade <name>'), else MAX_INTRON_DEFAULT ('default')."""
+    value = max_intron_len(params)
+    if value is not None:
+        return value, "max_intron_len"
+    clade, entry = hc_clade(params, root)
+    if entry and entry.get("max_intron_len") is not None:
+        return (_checked_max_intron(entry["max_intron_len"], f"max_intron_len of clade {clade} in the HC table "
+                                    "(hc_table)", params), f"clade {clade}")
+    return MAX_INTRON_DEFAULT, "default"
+
+
 def gene_finder_models(params: Dict) -> Tuple[bool, bool]:
     """(Tiberius model or result given, Vipsania model or result given). With another translation table
     than 1, Vipsania needs no model: it is trained from scratch on the genome."""
@@ -643,6 +721,12 @@ def infer_mode(params: Dict) -> str:
     return "proteins" if has_any(params, ("proteins", "odb12Partitions")) else "abinitio"
 
 
+def aligns_short_reads(params: Dict) -> bool:
+    """True if the run aligns short reads itself (FASTQ files, SRA runs or a pyVARUS run), with
+    rnaseq_aligner; BAM files bring their alignments."""
+    return infer_mode(params) in ("rnaseq", "mixed") and (has_any(params, SHORT_FASTQ_KEYS) or varus_run(params))
+
+
 def check_mode(params: Dict) -> str:
     """The mode of the run, or SystemExit with the reason why this combination of inputs is not supported.
     The same rules stop main.nf before any task; here they stop the launcher before Nextflow starts."""
@@ -659,8 +743,8 @@ def check_mode(params: Dict) -> str:
     # the aligner of the short reads and the shortest intron: HISAT2 aligns no intron below 20 bp. The
     # check applies only when the run aligns reads itself (FASTQ files, SRA runs, a pyVARUS run).
     aligner, shortest = rnaseq_aligner(params), min_intron_len(params)
-    aligns = mode in ("rnaseq", "mixed") and (has_any(params, ("rnaseq_single", "rnaseq_paired", "rnaseq_sra_single",
-                                                               "rnaseq_sra_paired")) or varus_run(params))
+    max_intron_len(params)      # a whole number of at least 20, above min_intron_len
+    aligns = aligns_short_reads(params)
     if aligns and aligner == "hisat2" and shortest is not None and shortest < HISAT2_MIN_INTRON:
         problems.append(f"min_intron_len {shortest} needs rnaseq_aligner rustar (--rnaseq_aligner rustar): HISAT2 does "
                         f"not align introns shorter than {HISAT2_MIN_INTRON} bp. Or set min_intron_len to "

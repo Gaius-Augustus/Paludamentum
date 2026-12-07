@@ -1,5 +1,5 @@
 nextflow.enable.dsl=2
-include { rnaseqAligner; minIntronOption } from '../lib_nf/functions.nf'
+include { rnaseqAligner; minIntronOption; maxIntronOption } from '../lib_nf/functions.nf'
 
 // One pyVARUS output directory (rnaseq_varus, isoseq_varus, mixed_varus).
 // varusInputs in lib_nf/functions.nf has checked the files and the mode; here
@@ -72,7 +72,9 @@ process MERGE_INTRON_HINTS {
 // index genome_index/hisatidx) or rustar (--aligner rustar, index directory
 // genome_index/rustaridx). params.min_intron_len goes to `varus run
 // --min-intron-len` (HISAT2 --min-intronlen, rustar --alignIntronMin; below 20
-// only with rustar, which main.nf checks).
+// only with rustar, which main.nf checks), the longest intron (maxIntronLen:
+// max_intron_len, the clade's value or 500000) to `varus run --max-intron-len`
+// (pyVARUS >= 2.3.0).
 // The task needs internet access (NCBI Entrez, SRA; Logan's S3 bucket with
 // varus.logan) and the CPUs and memory of an alignment task: it runs on the
 // default executor, not on the submitting host like the downloads. A site
@@ -120,6 +122,7 @@ process RUN_PYVARUS {
   def alignerArg = rustar ? '--aligner rustar' : ''
   def index = rustar ? 'genome_index/rustaridx' : 'genome_index/hisatidx'
   def minIntron = minIntronOption(params, 'varus')
+  def maxIntron = maxIntronOption(params, 'varus')
   // rustar writes the external-memory files of its suffix array build to
   // $TMPDIR, which must not be the 64 MB /tmp of a --contain container
   // (RUSTAR_INDEX in modules/rnaseq.nf)
@@ -136,7 +139,7 @@ process RUN_PYVARUS {
   set +e
   varus run '${species}' ${genome} \\
       --runlist Runlist.tsv --index ${index} --outdir . \\
-      --threads ${task.cpus} --max-batches ${maxBatches} --keep-bam ${alignerArg} ${minIntron} ${logan} ${extra}
+      --threads ${task.cpus} --max-batches ${maxBatches} --keep-bam ${alignerArg} ${minIntron} ${maxIntron} ${logan} ${extra}
   rc=\$?
   set -e
   if [ "\$rc" -eq 3 ]; then

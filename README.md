@@ -211,6 +211,7 @@ or replace steps of the run. Every input can be given on the command line
 | `isoseq_stringtie` | StringTie assembly (GTF, `stringtie -L`) of the Iso-Seq reads, one file; instead of the reads, or with the reads it was made from |
 | `rnaseq_sra_paired`, `rnaseq_sra_single`, `isoseq_sra` | SRA run accessions, downloaded by the pipeline; an accession whose download fails twice is dropped with an `Error is ignored` note, and `-resume` tries it again |
 | `rnaseq_aligner` (`--rnaseq_aligner`), `min_intron_len` (`--min_intron_len`) | aligner of the short reads and of pyVARUS (`hisat2`, default, or `rustar`), and the shortest intron for species with very short introns such as ciliates (15 to 38; below 20 only with `rustar`); see [Short introns and the rustar aligner](docs/parameters.md#short-introns-and-the-rustar-aligner) |
+| `max_intron_len` (`--max_intron_len`) | longest intron in bp for the aligners, pyVARUS and the intron hints; default the value of the clade of the gene finder model in `conf/hc_genes.yaml` (20,000 for Fungi, Chlorophyta and Bacillariophyta), else 500,000. Set it for compact genomes outside those clades, above all with `rustar`, which is 10 to 24 times slower at 500 kb than at 20 kb; see [Longest intron](docs/parameters.md#longest-intron) |
 | `keep_downloads` | copy the reads downloaded from SRA to `sra_downloads/` in `outdir`; default false, they stay in the work directory only |
 | `min_alignment_rate` | libraries whose alignment rate (percent mapped) is below this value are dropped; default 80, and 50 for short reads aligned by rustar (its rate counts a pair only with both mates aligned, see [docs/parameters.md](docs/parameters.md#short-introns-and-the-rustar-aligner)). If all RNA-Seq (or all Iso-Seq) libraries are dropped, the run stops with an error |
 
@@ -306,6 +307,8 @@ run, and can be combined with your own reads or BAM files. Notes:
   `--rnaseq_aligner rustar` makes it align with rustar, and with
   `--min_intron_len N` it aligns introns from N bp (below 20 only with
   rustar), see [Short introns and the rustar aligner](docs/parameters.md#short-introns-and-the-rustar-aligner).
+  Its longest intron is that of the run (`max_intron_len`, see
+  [Longest intron](docs/parameters.md#longest-intron)).
 - All options are listed in
   [docs/parameters.md](docs/parameters.md#pyvarus-inside-the-pipeline).
 
@@ -549,7 +552,10 @@ genomes with another code, set `--translation_table` instead of `--model`,
 see [Genomes with another genetic code](#genomes-with-another-genetic-code).
 Many ciliates also have introns shorter than HISAT2 aligns (*Stentor
 coeruleus*: 15 and 16 bp): add `--rnaseq_aligner rustar --min_intron_len 15`,
-see [Short introns and the rustar aligner](docs/parameters.md#short-introns-and-the-rustar-aligner).
+see [Short introns and the rustar aligner](docs/parameters.md#short-introns-and-the-rustar-aligner),
+and `--max_intron_len 20000`: ciliates are not in the clade table, and
+rustar without a short limit takes about 110 h for one *S. coeruleus*
+library, see [Longest intron](docs/parameters.md#longest-intron).
 
 ### Genomes with another genetic code
 

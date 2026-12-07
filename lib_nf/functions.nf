@@ -84,10 +84,75 @@ def minIntronOption(p, String tool) {
     return opts[tool]
 }
 
-// Checks of rnaseq_aligner and min_intron_len before the first task. aligns:
-// the run aligns short reads itself (FASTQ files, SRA runs or a pyVARUS run).
-// min_intron_len below 20 with HISAT2 is refused only then: the introns of a
-// BAM file were found by the aligner that made it.
+// Longest intron in bp: params.max_intron_len if set, else max_intron_len of
+// the clade of the gene finder model in the HC table (hcClade; 20000 for
+// Fungi, Chlorophyta and Bacillariophyta), else 500000, the default of HISAT2
+// (--max-intronlen). A whole number of at least 20 (HISAT2's lower bound of
+// --max-intronlen), greater than min_intron_len when that is set.
+def maxIntronMin() {
+    return 20
+}
+
+def maxIntronDefault() {
+    return 500000
+}
+
+// minimap2's longest intron in spliced alignment (-G of -x splice). minimap2
+// gets max_intron_len only below it (maxIntronOption).
+def minimap2MaxIntron() {
+    return 200000
+}
+
+// A max_intron_len value as an Integer, or an error that names its source (what)
+def checkedMaxIntron(value, String what, p) {
+    def raw = value.toString().trim()
+    def shortest = minIntronLen(p)
+    def lo = shortest != null ? Math.max(maxIntronMin(), shortest + 1) : maxIntronMin()
+    if( !raw.isInteger() || (raw as Integer) < lo )
+        error "${what}: '${raw}' is not supported; the longest intron in bp, a whole number of at least ${maxIntronMin()}" +
+              (shortest != null ? " and greater than min_intron_len ${shortest}." : '.')
+    return raw as Integer
+}
+
+// The longest intron of the run and where it comes from: [value: bp,
+// source: 'max_intron_len' (the run parameter), 'clade' (the HC table) or
+// 'default' (500000), clade: the clade name of hcClade, or null].
+def maxIntronSetting(p) {
+    def raw = p.max_intron_len == null ? '' : p.max_intron_len.toString().trim()
+    if( raw && raw.toLowerCase() != 'null' )
+        return [value: checkedMaxIntron(raw, 'params.max_intron_len', p), source: 'max_intron_len', clade: null]
+    def clade = hcClade(p)
+    def fromTable = clade.entry?.max_intron_len
+    if( fromTable != null )
+        return [value: checkedMaxIntron(fromTable, "max_intron_len of clade ${clade.name} in the HC table (params.hc_table)", p),
+                source: 'clade', clade: clade.name]
+    return [value: maxIntronDefault(), source: 'default', clade: clade.name]
+}
+
+def maxIntronLen(p) {
+    return maxIntronSetting(p).value
+}
+
+// The max_intron_len option of a tool: hisat2 (--max-intronlen), rustar
+// (--alignIntronMax, and --alignMatesGapMax for the gap between the mates of
+// a pair; unset, both follow STAR's alignment window of 589,824 bp), varus
+// (varus run --max-intron-len, pyVARUS >= 2.3.0), bam2hints (--maxintronlen;
+// its default 350000) and minimap2 (-G, only below minimap2's 200000: -G also
+// sets the chaining and alignment band, and a wider one slows spliced
+// alignment; '' otherwise).
+def maxIntronOption(p, String tool) {
+    def n = maxIntronLen(p)
+    def opts = [hisat2: "--max-intronlen ${n}", rustar: "--alignIntronMax ${n} --alignMatesGapMax ${n}",
+                varus: "--max-intron-len ${n}", bam2hints: "--maxintronlen=${n}",
+                minimap2: n < minimap2MaxIntron() ? "-G ${n}" : '']
+    if( !opts.containsKey(tool) ) error "maxIntronOption: unknown tool '${tool}'."
+    return opts[tool]
+}
+
+// Checks of rnaseq_aligner, min_intron_len and max_intron_len before the
+// first task. aligns: the run aligns short reads itself (FASTQ files, SRA
+// runs or a pyVARUS run). min_intron_len below 20 with HISAT2 is refused only
+// then: the introns of a BAM file were found by the aligner that made it.
 def checkAlignerParams(p, boolean aligns) {
     def aligner = rnaseqAligner(p)
     def n = minIntronLen(p)
@@ -95,7 +160,9 @@ def checkAlignerParams(p, boolean aligns) {
         error "params.min_intron_len ${n} needs rnaseq_aligner = 'rustar': HISAT2 does not align introns shorter " +
               "than ${hisat2MinIntron()} bp (it closes such gaps as deletions). Set rnaseq_aligner to 'rustar', " +
               "min_intron_len to ${hisat2MinIntron()} or more, or give BAM files (rnaseq_bam)."
-    return [aligner: aligner, minIntron: n]
+    def longest = maxIntronSetting(p)
+    return [aligner: aligner, minIntron: n, maxIntron: longest.value, maxIntronSource: longest.source,
+            maxIntronClade: longest.clade]
 }
 
 // Alignment rate (percent) below which a library is dropped:
@@ -192,7 +259,8 @@ def tiberiusTargetSpecies(cfg) {
 }
 
 // Clade table (params.hc_table, conf/hc_genes.yaml). Only used to look up
-// the clade of the gene finder model (insect flag, classifier_clade).
+// the clade of the gene finder model (insect flag, classifier_clade,
+// max_intron_len).
 def hcTable(p) {
     def path = p.hc_table?.toString()?.trim() ?: "${projectDir}/conf/hc_genes.yaml"
     def f = file(path)

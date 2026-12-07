@@ -1,10 +1,10 @@
 # Clade of the gene finder model (Tiberius target_species of
 # params.tiberius.model_cfg, or the Vipsania model). Case is ignored. In
 # evidence modes, Paludamentum runs the same unified HC flow regardless of
-# clade (combine_genesets.py); this table has two jobs:
+# clade (combine_genesets.py); this table has three jobs:
 #   1. decide whether `--drop-lone-single-exon tiberius` is passed to
 #      combine_genesets.py (set for Insecta / Lepidoptera clades: Tiberius
-#      overpredicts single-exon genes in insects), and
+#      overpredicts single-exon genes in insects),
 #   2. name the training clade of the selection classifier that covers the
 #      clade (`classifier_clade`: embryophyta, fungi, insects or vertebrates).
 #      A clade without it, or not listed here, is new to the classifier and
@@ -12,6 +12,16 @@
 #      --unknown-clade), unless its entry sets `standard_thresholds: true`:
 #      then the thresholds of the training clades apply although the
 #      classifier has not seen the clade (Chlorophyta, Bacillariophyta).
+#   3. give the longest intron of the clade in bp (`max_intron_len`) for the
+#      short-read aligners (HISAT2 --max-intronlen, rustar --alignIntronMax
+#      and --alignMatesGapMax), pyVARUS (varus run --max-intron-len), bam2hints
+#      (--maxintronlen) and, below 200000, minimap2 (-G). params.max_intron_len
+#      overrides it; a clade without it, or not listed here, gets 500000, the
+#      default of HISAT2. A tight limit matters with rustar: on
+#      chromosome-level genomes it aligned 200,000 read pairs in 10 to 28 s
+#      with 20000, and in 242 to 290 s with its default window of about
+#      590 kb, which only added junctions longer than 20 kb (Stentor
+#      coeruleus, Paramecium bursaria).
 #
 # Drusilla runs the one model of all clades (params.drusilla.model, default
 # drusilla_model); this table does not choose it.
@@ -21,19 +31,24 @@ clades:
   Vertebrata:
     vipsania_models: [etb1go6q]
     classifier_clade: vertebrates
+    max_intron_len: 500000
   Mammalia:
     classifier_clade: vertebrates
+    max_intron_len: 500000
   Insecta: &insecta
     vipsania_models: [58hsuobw]
     classifier_clade: insects
+    max_intron_len: 500000
   # the Lepidoptera model of Tiberius (target_species Lepidoptera)
   Lepidoptera: *insecta
   # the angiosperms model of Tiberius
   Mesangiospermae:
     classifier_clade: embryophyta
+    max_intron_len: 500000
   # the fungi model of Tiberius
   Fungi:
     classifier_clade: fungi
+    max_intron_len: 20000
   # the chlorophyta and diatoms models of Tiberius: not training clades of the
   # classifier, but its standard thresholds instead of the conservative one
   # (benchmark Nov 2026, two chlorophytes and two diatoms: transcript F1 -0.1
@@ -41,7 +56,9 @@ clades:
   Chlorophyta:
     vipsania_models: [faeijtmk]
     standard_thresholds: true
+    max_intron_len: 20000
   # Vipsania alone runs diatoms with Stramenopiles (r6p9z9jw), which covers more
   # than diatoms and stays unknown
   Bacillariophyta:
     standard_thresholds: true
+    max_intron_len: 20000

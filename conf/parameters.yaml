@@ -45,6 +45,11 @@ genome: /path/to/genome.fa
 # rustar aligner").
 # rnaseq_aligner: rustar
 # min_intron_len: 15
+# The longest intron (aligners, pyVARUS, intron hints): default the value of
+# the clade in conf/hc_genes.yaml (20000 for Fungi, Chlorophyta and
+# Bacillariophyta), else 500000. Set it for compact genomes outside those
+# clades, above all with rustar (docs/parameters.md, "Longest intron").
+# max_intron_len: 20000
 
 # StringTie assembly (GTF) made outside the pipeline, from short reads, Iso-Seq
 # or both: exactly one file, with the cov and TPM attributes. The reads it was

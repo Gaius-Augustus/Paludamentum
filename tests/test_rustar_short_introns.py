@@ -1,9 +1,12 @@
-"""rustar instead of HISAT2 (rnaseq_aligner) and very short introns (min_intron_len), as in BRAKER4.
+"""rustar instead of HISAT2 (rnaseq_aligner), very short introns (min_intron_len) as in BRAKER4, and the
+longest intron (max_intron_len: the run parameter, else the clade's value in conf/hc_genes.yaml, else 500000).
 
-- launcher: the command line options, the checks before Nextflow starts;
+- launcher: the command line options, the checks before Nextflow starts, the longest intron and the rustar
+  warning;
 - stub runs: which processes run, the refusals of main.nf, methods text and citations;
-- real runs of RUSTAR_INDEX, RUSTAR_MAP, RUN_PYVARUS, HISAT2_MAP_PAIRED and BAM2HINTS with stand-in tools
-  that record their arguments (no rustar, HISAT2, pyVARUS or AUGUSTUS needed, only ``nextflow``).
+- real runs of RUSTAR_INDEX, RUSTAR_MAP, RUN_PYVARUS, HISAT2_MAP_PAIRED, MINIMAP2_MAP and BAM2HINTS with
+  stand-in tools that record their arguments (no rustar, HISAT2, minimap2, pyVARUS or AUGUSTUS needed, only
+  ``nextflow``).
 """
 from __future__ import annotations
 
@@ -37,10 +40,11 @@ def test_command_line_options_reach_the_params(tmp_path: Path, monkeypatch):
     base = ["--genome", GENOME, "--model_cfg", str(DATA / "tiny.fa"), "--model", "Fungi",
             "--proteins", str(DATA / "tiny_proteins.faa"), "--rnaseq_bam", write_bam(tmp_path / "r.bam", "coordinate")]
     _finder, params = launcher.merge_run_params(cli_args(*base, "--rnaseq_aligner", "rustar",
-                                                         "--min_intron_len", "15"))
+                                                         "--min_intron_len", "15", "--max_intron_len", "20000"))
     assert params["rnaseq_aligner"] == "rustar" and params["min_intron_len"] == 15
+    assert params["max_intron_len"] == 20000
     _finder, params = launcher.merge_run_params(cli_args(*base))
-    assert "rnaseq_aligner" not in params and "min_intron_len" not in params
+    assert "rnaseq_aligner" not in params and "min_intron_len" not in params and "max_intron_len" not in params
     with pytest.raises(SystemExit):
         cli_args(*base, "--rnaseq_aligner", "star")
 
@@ -50,6 +54,8 @@ def test_launcher_ranges_agree_with_the_pipeline():
     assert "return [" + ", ".join(f"'{a}'" for a in launcher.RNASEQ_ALIGNERS) + "]" in text
     assert "return [" + ", ".join(str(n) for n in launcher.MIN_INTRON_RANGE) + "]" in text
     assert re.search(r"def hisat2MinIntron\(\) \{\s*return %d\s*\}" % launcher.HISAT2_MIN_INTRON, text)
+    assert re.search(r"def maxIntronMin\(\) \{\s*return %d\s*\}" % launcher.MAX_INTRON_MIN, text)
+    assert re.search(r"def maxIntronDefault\(\) \{\s*return %d\s*\}" % launcher.MAX_INTRON_DEFAULT, text)
 
 
 BASE = {"genome": GENOME, "proteins": [str(DATA / "tiny_proteins.faa")],
@@ -64,6 +70,10 @@ BASE = {"genome": GENOME, "proteins": [str(DATA / "tiny_proteins.faa")],
     {**VARUS_RUN, "min_intron_len": 15, **RUSTAR},
     {"rnaseq_sra_paired": ["SRR1"], **RUSTAR},
     {"rnaseq_bam": ["r.bam"], "min_intron_len": None, "rnaseq_aligner": None},
+    {"rnaseq_paired": "r_{1,2}.fq", "max_intron_len": 20000, **RUSTAR},
+    {"rnaseq_bam": ["r.bam"], "max_intron_len": "20"},
+    {"rnaseq_bam": ["r.bam"], "min_intron_len": 30, "max_intron_len": 31},
+    {"rnaseq_bam": ["r.bam"], "max_intron_len": None},
 ])
 def test_supported_settings(extra):
     assert launcher.check_mode({**BASE, **extra}) == "rnaseq"
@@ -77,10 +87,66 @@ def test_supported_settings(extra):
     ({"rnaseq_bam": ["r.bam"], "min_intron_len": 39}, "from 15 to 38"),
     ({"rnaseq_bam": ["r.bam"], "min_intron_len": "short"}, "from 15 to 38"),
     ({"rnaseq_bam": ["r.bam"], "rnaseq_aligner": "star"}, "'hisat2' \\(default\\) or 'rustar'"),
+    ({"rnaseq_bam": ["r.bam"], "max_intron_len": 19}, "max_intron_len: '19' is not supported; .* at least 20\\.$"),
+    ({"rnaseq_bam": ["r.bam"], "max_intron_len": "20 kb"}, "max_intron_len: '20 kb' is not supported"),
+    ({"rnaseq_bam": ["r.bam"], "max_intron_len": 2.5e4}, "max_intron_len: '25000.0' is not supported"),
+    ({"rnaseq_bam": ["r.bam"], "min_intron_len": 30, "max_intron_len": 30}, "greater than min_intron_len 30"),
 ])
 def test_refused_settings(extra, message):
     with pytest.raises(SystemExit, match=message):
         launcher.check_mode({**BASE, **extra})
+
+
+@pytest.mark.parametrize("params,expected", [
+    ({"vipsania": {"model": "Fungi"}}, (20000, "clade Fungi")),
+    ({"vipsania": {"model": "faeijtmk"}}, (20000, "clade Chlorophyta")),        # a Vipsania model id of the clade
+    ({"vipsania": {"model": "Vertebrata"}}, (500000, "clade Vertebrata")),
+    ({"vipsania": {"model": "Alveolata"}}, (500000, "default")),               # not in the table
+    ({"vipsania": {"model": "Stramenopiles"}}, (500000, "default")),           # diatoms with Vipsania alone
+    ({"translation_table": 6}, (500000, "default")),                             # no model, no clade
+    ({"vipsania": {"model": "Fungi"}, "max_intron_len": 30000}, (30000, "max_intron_len")),
+    ({"vipsania": {"model": "Alveolata"}, "max_intron_len": "1000"}, (1000, "max_intron_len")),
+])
+def test_longest_intron_of_the_run(params, expected):
+    assert launcher.resolved_max_intron_len(params) == expected
+
+
+def test_longest_intron_from_the_tiberius_model_and_another_table(tmp_path: Path):
+    cfg = tmp_path / "diatoms.yaml"
+    cfg.write_text('target_species: "Bacillariophyta"\n')
+    # the Tiberius target_species wins over the Vipsania model, as in hcClade
+    params = {"tiberius": {"model_cfg": str(cfg)}, "vipsania": {"model": "Stramenopiles"}}
+    assert launcher.resolved_max_intron_len(params) == (20000, "clade Bacillariophyta")
+    table = tmp_path / "hc.yaml"
+    table.write_text("clades:\n  Alveolata:\n    max_intron_len: 5000\n  Fungi:\n    max_intron_len: 10\n")
+    assert launcher.resolved_max_intron_len({"vipsania": {"model": "alveolata"}, "hc_table": str(table)}) == \
+        (5000, "clade Alveolata")
+    with pytest.raises(SystemExit, match="max_intron_len of clade Fungi in the HC table \\(hc_table\\): '10'"):
+        launcher.resolved_max_intron_len({"vipsania": {"model": "Fungi"}, "hc_table": str(table)})
+
+
+CILIATE = ["--genome", GENOME, "--translation_table", "6", "--proteins", str(DATA / "tiny_proteins.faa")]
+READS = ["--rnaseq_paired", str(DATA / "reads_{1,2}.fastq")]
+
+
+@pytest.mark.parametrize("argv,longest,warned", [
+    ([*CILIATE, *READS, "--rnaseq_aligner", "rustar"], "500000 bp (default)", True),
+    ([*CILIATE, *READS, "--rnaseq_aligner", "rustar", "--max_intron_len", "20000"], "20000 bp (max_intron_len)", False),
+    ([*CILIATE, *READS], "500000 bp (default)", False),                                   # HISAT2
+    ([*CILIATE, "--rnaseq_bam", "r.bam", "--rnaseq_aligner", "rustar"], "500000 bp (default)", False),  # no alignment
+    (["--genome", GENOME, "--model", "Fungi", "--no_auto_model", "--proteins", str(DATA / "tiny_proteins.faa"),
+      *READS, "--rnaseq_aligner", "rustar"], "20000 bp (clade Fungi in the HC table)", False),
+])
+def test_launcher_names_the_longest_intron_and_warns_for_rustar(argv, longest, warned, tmp_path: Path, monkeypatch,
+                                                                capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "run_nextflow_pipeline", lambda *a, **kw: None)
+    cli.main(argv)
+    out = capsys.readouterr().out
+    assert f"[INFO] Longest intron: {longest}" in out
+    assert ("10 to 24 times slower at 500 kb than at 20 kb" in out) == warned, out
+    if warned:
+        assert "set --max_intron_len" in out
 
 
 # ---------------------------------------------------------------- stub runs
@@ -102,6 +168,12 @@ def test_rustar_aligns_the_reads_instead_of_hisat2(tmp_path: Path) -> None:
     methods = (tmp_path / "out" / "methods.md").read_text()
     assert "aligned to the genome with rustar-aligner (Ferguson, 2026)" in methods
     assert "`--alignIntronMin 15`" in methods and "`--minintronlen=15`" in methods
+    # the longest intron of the clade (the stub models' Vipsania model Fungi)
+    assert "Longest intron: 20000 bp (clade Fungi in the HC table)" in proc.stdout
+    assert ("introns from 15 bp (`--alignIntronMin 15`) and a limit of 20,000 bp for introns and for the gap between "
+            "the mates of a pair (`--alignIntronMax 20000 --alignMatesGapMax 20000`)") in methods
+    assert ("(introns from 15 bp instead of 32 bp, `--minintronlen=15`, and of at most 20,000 bp, "
+            "`--maxintronlen=20000`)") in methods
     assert "Short-read libraries of which rustar-aligner placed less than 50 % of the reads on the genome" in methods
 
 
@@ -120,6 +192,8 @@ def test_hisat2_with_a_short_intron_is_refused_before_any_task(tmp_path: Path) -
 @pytest.mark.parametrize("params,message", [
     ({"rnaseq_aligner": "star"}, "params.rnaseq_aligner: 'star' is not supported"),
     ({"min_intron_len": 10}, "params.min_intron_len: '10' is not supported"),
+    ({"max_intron_len": 10}, "params.max_intron_len: '10' is not supported; the longest intron in bp"),
+    ({"min_intron_len": 30, "max_intron_len": 30}, "greater than min_intron_len 30"),
 ])
 def test_wrong_values_are_refused(tmp_path: Path, params, message) -> None:
     proc, _ = run_pipeline(tmp_path, {**BOTH_FINDERS, **PROTEINS, "rnaseq_bam": [write_bam(tmp_path / "r.bam", "coordinate")],
@@ -167,15 +241,43 @@ def test_pyvarus_with_rustar_and_short_introns(tmp_path: Path) -> None:
 
 @pytest.mark.nextflow
 @needs_nextflow
-def test_default_methods_text_is_unchanged(tmp_path: Path) -> None:
+def test_default_methods_text_names_hisat2_and_the_longest_intron(tmp_path: Path) -> None:
     proc, _ = run_pipeline(tmp_path, {**BOTH_FINDERS, **PROTEINS, **VARUS_RUN, **SHORT_READS})
     assert_ok(proc)
     methods = (tmp_path / "out" / "methods.md").read_text()
-    assert "were aligned to the genome with HISAT2 (Kim et al., 2019), and the alignments were sorted" in methods
-    assert "aligns them to the genome with HISAT2 (Kim et al., 2019) until further batches add little coverage." \
-        in methods
+    assert ("were aligned to the genome with HISAT2 (Kim et al., 2019) with introns of at most 20,000 bp "
+            "(`--max-intronlen 20000`), and the alignments were sorted") in methods
+    assert ("aligns them to the genome with HISAT2 (Kim et al., 2019) until further batches add little coverage, "
+            "with introns of at most 20,000 bp (`--max-intron-len 20000`).") in methods
+    assert "(introns of at most 20,000 bp, `--maxintronlen=20000`)" in methods
     assert "(`samtools flagstat`) were discarded" in methods
     assert "rustar" not in methods and "minintronlen" not in methods
+
+
+@pytest.mark.nextflow
+@needs_nextflow
+def test_max_intron_len_of_the_run_wins_over_the_clade(tmp_path: Path) -> None:
+    proc, _ = run_pipeline(tmp_path, {**BOTH_FINDERS, **EVIDENCE["rnaseq"], "max_intron_len": 30000})
+    assert_ok(proc)
+    assert "Longest intron: 30000 bp (max_intron_len)" in proc.stdout
+    methods = (tmp_path / "out" / "methods.md").read_text()
+    assert "with introns of at most 30,000 bp (`--max-intronlen 30000`)" in methods
+
+
+@pytest.mark.nextflow
+@needs_nextflow
+@pytest.mark.parametrize("vipsania_model,log,minimap2", [
+    ("Fungi", "20000 bp (clade Fungi in the HC table)", "`-ax splice:hq -uf -G 20000` (introns of at most 20,000 bp)"),
+    # not in the HC table: 500000, and minimap2 keeps its own 200 kb
+    ("Alveolata", "500000 bp (default: no max_intron_len for Alveolata in the HC table)", "`-ax splice:hq -uf`, and"),
+])
+def test_isoseq_gets_the_longest_intron_of_the_clade(tmp_path: Path, vipsania_model, log, minimap2) -> None:
+    params = {**BOTH_FINDERS, "vipsania": {"model": vipsania_model}, **EVIDENCE["isoseq"]}
+    proc, _ = run_pipeline(tmp_path, params)
+    assert_ok(proc)
+    assert f"Longest intron: {log}" in proc.stdout
+    methods = (tmp_path / "out" / "methods.md").read_text()
+    assert f"Iso-Seq reads were aligned to the genome with minimap2 (Li, 2018) with {minimap2}" in methods
 
 
 # ---------------------------------------------------------------- real processes with stand-in tools
@@ -251,6 +353,11 @@ FAKE_FILTER_INTRONS = r"""#!/usr/bin/env bash
 cat "$2"
 """
 
+FAKE_MINIMAP2 = r"""#!/usr/bin/env bash
+echo "minimap2 $*" >> "$FAKE_ARGS_LOG"
+echo "@HD	VN:1.0"
+"""
+
 # the memory of these processes follows the genome size, at least 16 or 32 GB: a selector overrides it
 CONFIG = """process {
   executor = 'local'
@@ -262,8 +369,14 @@ singularity.enabled = false
 docker.enabled      = false
 params.outdir = '%s'
 params.varus = [run: true, species: 'Schizosaccharomyces pombe']
-params.tools = [samtools: 'samtools', rustar: 'rustar-aligner', hisat2: 'hisat2', bam2hints: 'bam2hints']
+params.tools = [samtools: 'samtools', rustar: 'rustar-aligner', hisat2: 'hisat2', bam2hints: 'bam2hints',
+                minimap2: 'minimap2']
 """
+
+
+def has_option(call: str, option: str) -> bool:
+    """True if a recorded tool call has the option with exactly this value."""
+    return re.search(re.escape(option) + r"(\s|$)", call) is not None
 
 
 def run_workflow(tmp_path: Path, includes: str, body: str, *args: str) -> tuple[str, list[str]]:
@@ -272,7 +385,7 @@ def run_workflow(tmp_path: Path, includes: str, body: str, *args: str) -> tuple[
     fake_bin = tmp_path / "fakebin"
     fake_bin.mkdir()
     for name, script in (("rustar-aligner", FAKE_RUSTAR), ("samtools", FAKE_SAMTOOLS), ("hisat2", FAKE_HISAT2),
-                         ("varus", FAKE_VARUS), ("bam2hints", FAKE_BAM2HINTS),
+                         ("varus", FAKE_VARUS), ("bam2hints", FAKE_BAM2HINTS), ("minimap2", FAKE_MINIMAP2),
                          ("filterIntronsFindStrand.pl", FAKE_FILTER_INTRONS)):
         (fake_bin / name).write_text(script)
         (fake_bin / name).chmod(0o755)
@@ -323,7 +436,7 @@ def expected_index_params(fasta: Path) -> tuple[int, int]:
 @pytest.mark.nextflow
 @needs_nextflow
 def test_rustar_index_and_two_pass_alignment(tmp_path: Path) -> None:
-    out, calls = rustar_run(tmp_path, "--min_intron_len", "15")
+    out, calls = rustar_run(tmp_path, "--min_intron_len", "15", "--max_intron_len", "20000")
     index = [c for c in calls if "--runMode genomeGenerate" in c]
     assert len(index) == 1
     sa, cb = expected_index_params(DATA / "tiny.fa")
@@ -332,7 +445,8 @@ def test_rustar_index_and_two_pass_alignment(tmp_path: Path) -> None:
     assert len(aligns) == 2
     for call in aligns:
         for option in ("--twopassMode Basic", "--outSAMtype BAM SortedByCoordinate",
-                       "--outSAMstrandField intronMotif", "--alignIntronMin 15", "--limitBAMsortRAM 1073741824"):
+                       "--outSAMstrandField intronMotif", "--alignIntronMin 15", "--limitBAMsortRAM 1073741824",
+                       "--alignIntronMax 20000 --alignMatesGapMax 20000"):
             assert option in call, (option, call)
     paired = next(c for c in aligns if "reads_1.fastq" in c)
     assert "--readFilesIn reads_1.fastq reads_2.fastq " in paired
@@ -351,6 +465,8 @@ def test_rustar_without_min_intron_len_keeps_its_default(tmp_path: Path) -> None
     out, calls = rustar_run(tmp_path, "--min_alignment_rate", "30")
     aligns = [c for c in calls if c.startswith("rustar-aligner") and "--readFilesIn" in c]
     assert aligns and not [c for c in aligns if "alignIntronMin" in c]
+    # no max_intron_len and no clade (no gene finder model): 500000
+    assert all("--alignIntronMax 500000 --alignMatesGapMax 500000" in c for c in aligns), aligns
     assert "KEPT good.bam" in out and "KEPT low.bam" in out and "Removing" not in out
 
 
@@ -362,11 +478,13 @@ PYVARUS_WORKFLOW = """
 @pytest.mark.nextflow
 @needs_nextflow
 @pytest.mark.parametrize("args,index,extra,absent", [
-    ((), "--index genome_index/hisatidx ", [], ["--aligner", "--min-intron-len"]),
-    (("--min_intron_len", "25"), "--index genome_index/hisatidx ", ["--min-intron-len 25"], ["--aligner"]),
-    (("--rnaseq_aligner", "rustar"), "--index genome_index/rustaridx ", ["--aligner rustar"], ["--min-intron-len"]),
-    (("--rnaseq_aligner", "rustar", "--min_intron_len", "15"), "--index genome_index/rustaridx ",
-     ["--aligner rustar", "--min-intron-len 15"], []),
+    ((), "--index genome_index/hisatidx ", ["--max-intron-len 500000"], ["--aligner", "--min-intron-len"]),
+    (("--min_intron_len", "25"), "--index genome_index/hisatidx ", ["--min-intron-len 25", "--max-intron-len 500000"],
+     ["--aligner"]),
+    (("--rnaseq_aligner", "rustar"), "--index genome_index/rustaridx ", ["--aligner rustar", "--max-intron-len 500000"],
+     ["--min-intron-len"]),
+    (("--rnaseq_aligner", "rustar", "--min_intron_len", "15", "--max_intron_len", "20000"),
+     "--index genome_index/rustaridx ", ["--aligner rustar", "--min-intron-len 15", "--max-intron-len 20000"], []),
 ])
 def test_pyvarus_gets_the_aligner_and_the_shortest_intron(tmp_path: Path, args, index, extra, absent) -> None:
     includes = f"include {{ RUN_PYVARUS }} from '{ROOT}/modules/varus.nf'"
@@ -383,11 +501,16 @@ def test_pyvarus_gets_the_aligner_and_the_shortest_intron(tmp_path: Path, args, 
 
 @pytest.mark.nextflow
 @needs_nextflow
-@pytest.mark.parametrize("args,hisat2_option,bam2hints_option", [
-    ((), None, None),
-    (("--min_intron_len", "20"), "--min-intronlen 20", "--minintronlen=20"),
+@pytest.mark.parametrize("args,hisat2_option,bam2hints_option,longest", [
+    ((), None, None, 500000),
+    (("--min_intron_len", "20"), "--min-intronlen 20", "--minintronlen=20", 500000),
+    (("--max_intron_len", "20000"), None, None, 20000),
+    # the clade of the gene finder model in the HC table
+    (("--vipsania.model", "Fungi", "--hc_table", str(ROOT / "conf" / "hc_genes.yaml")), None, None, 20000),
+    (("--vipsania.model", "Vertebrata", "--hc_table", str(ROOT / "conf" / "hc_genes.yaml")), None, None, 500000),
 ])
-def test_hisat2_and_bam2hints_get_the_shortest_intron(tmp_path: Path, args, hisat2_option, bam2hints_option) -> None:
+def test_hisat2_and_bam2hints_get_the_intron_lengths(tmp_path: Path, args, hisat2_option, bam2hints_option,
+                                                     longest) -> None:
     (tmp_path / "hisat2_idx").mkdir()
     includes = f"include {{ HISAT2_MAP_PAIRED; BAM2HINTS }} from '{ROOT}/modules/rnaseq.nf'"
     body = """
@@ -404,3 +527,28 @@ def test_hisat2_and_bam2hints_get_the_shortest_intron(tmp_path: Path, args, hisa
         assert hisat2_option in hisat2 and bam2hints_option in bam2hints
     else:
         assert "min-intronlen" not in hisat2 and "minintronlen" not in bam2hints
+    assert has_option(hisat2, f"--max-intronlen {longest}") and has_option(bam2hints, f"--maxintronlen={longest}"), \
+        (hisat2, bam2hints)
+
+
+@pytest.mark.nextflow
+@needs_nextflow
+@pytest.mark.parametrize("args,option", [
+    ((), None),                                          # 500000: minimap2 keeps its 200 kb
+    (("--max_intron_len", "200000"), None),
+    (("--max_intron_len", "199999"), "-G 199999"),
+    (("--max_intron_len", "20000"), "-G 20000"),
+])
+def test_minimap2_gets_the_longest_intron_below_its_default(tmp_path: Path, args, option) -> None:
+    includes = f"include {{ MINIMAP2_MAP }} from '{ROOT}/modules/isoseq.nf'"
+    body = """
+    MINIMAP2_MAP(file(params.genome), file(params.reads))
+"""
+    _out, calls = run_workflow(tmp_path, includes, body, "--genome", GENOME, "--reads", str(DATA / "isoseq.fastq"),
+                               *args)
+    minimap2 = next(c for c in calls if c.startswith("minimap2 "))
+    assert "-ax splice:hq -uf" in minimap2
+    if option:
+        assert has_option(minimap2, f"-uf {option}"), minimap2
+    else:
+        assert " -G " not in minimap2, minimap2
