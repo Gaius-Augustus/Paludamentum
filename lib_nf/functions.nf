@@ -35,6 +35,82 @@ def translationTable(p) {
     return raw as Integer
 }
 
+// Short-read aligner (params.rnaseq_aligner, default 'hisat2'): it aligns the
+// FASTQ files and SRA runs of the pipeline and the batches of the pyVARUS run
+// (varus.run). 'rustar' is rustar-aligner, a Rust reimplementation of STAR.
+def rnaseqAligners() {
+    return ['hisat2', 'rustar']
+}
+
+def rnaseqAligner(p) {
+    def raw = p.rnaseq_aligner == null ? '' : p.rnaseq_aligner.toString().trim().toLowerCase()
+    def aligner = raw ?: 'hisat2'
+    if( !(aligner in rnaseqAligners()) )
+        error "params.rnaseq_aligner: '${p.rnaseq_aligner}' is not supported; 'hisat2' (default) or 'rustar'."
+    return aligner
+}
+
+// Shortest intron in bp (params.min_intron_len), for species with very short
+// introns (ciliates; Stentor: 15 and 16 bp): null (default) or 15 to 38, the
+// range of BRAKER4. HISAT2 aligns no intron below 20 bp.
+def minIntronRange() {
+    return [15, 38]
+}
+
+def hisat2MinIntron() {
+    return 20
+}
+
+def minIntronLen(p) {
+    def raw = p.min_intron_len == null ? '' : p.min_intron_len.toString().trim()
+    if( !raw || raw.toLowerCase() == 'null' ) return null
+    def range = minIntronRange()
+    if( !raw.isInteger() || (raw as Integer) < range[0] || (raw as Integer) > range[1] )
+        error "params.min_intron_len: '${raw}' is not supported; an intron length from ${range[0]} to ${range[1]} bp, " +
+              "or null (default: the aligner's own minimum and intron hints from 32 bp)."
+    return raw as Integer
+}
+
+// The min_intron_len option of a tool, or '' without min_intron_len:
+// hisat2 (--min-intronlen), rustar (--alignIntronMin), varus (varus run
+// --min-intron-len) and bam2hints (--minintronlen; gaps up to 14 bp are still
+// closed as deletions, its --maxgaplen, which stays below the shortest value 15).
+def minIntronOption(p, String tool) {
+    def n = minIntronLen(p)
+    if( n == null ) return ''
+    def opts = [hisat2: "--min-intronlen ${n}", rustar: "--alignIntronMin ${n}",
+                varus: "--min-intron-len ${n}", bam2hints: "--minintronlen=${n}"]
+    if( !opts.containsKey(tool) ) error "minIntronOption: unknown tool '${tool}'."
+    return opts[tool]
+}
+
+// Checks of rnaseq_aligner and min_intron_len before the first task. aligns:
+// the run aligns short reads itself (FASTQ files, SRA runs or a pyVARUS run).
+// min_intron_len below 20 with HISAT2 is refused only then: the introns of a
+// BAM file were found by the aligner that made it.
+def checkAlignerParams(p, boolean aligns) {
+    def aligner = rnaseqAligner(p)
+    def n = minIntronLen(p)
+    if( aligns && aligner == 'hisat2' && n != null && n < hisat2MinIntron() )
+        error "params.min_intron_len ${n} needs rnaseq_aligner = 'rustar': HISAT2 does not align introns shorter " +
+              "than ${hisat2MinIntron()} bp (it closes such gaps as deletions). Set rnaseq_aligner to 'rustar', " +
+              "min_intron_len to ${hisat2MinIntron()} or more, or give BAM files (rnaseq_bam)."
+    return [aligner: aligner, minIntron: n]
+}
+
+// Alignment rate (percent) below which a library is dropped:
+// params.min_alignment_rate if set, else 80 (samtools flagstat of HISAT2,
+// minimap2) or, for libraries aligned by rustar, 50. rustar's rate is the
+// share of read pairs that STAR's rules place on the genome (Log.final.out:
+// unique, multiple and too many loci). It is lower than flagstat's: a pair
+// counts only with both mates aligned, while flagstat counts single mates.
+// On four Stentor coeruleus libraries, rustar: 57 to 66 %, HISAT2: 79 to 85 %.
+def minAlignmentRate(p, boolean rustar) {
+    if( p.min_alignment_rate != null && p.min_alignment_rate.toString().trim() != '' )
+        return p.min_alignment_rate as float
+    return rustar ? 50f : 80f
+}
+
 // Command that writes the proteins of a GFF3/GTF: gffread with the standard
 // code, bin/translate_gff.py (the same records) with any other table.
 def proteinsCommand(p, gff, genome, out) {

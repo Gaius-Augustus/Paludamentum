@@ -119,7 +119,9 @@ You can also set parameters of the pipeline within the file, default parameters 
 | `mode`                     | inferred                               | Pipeline mode, see [Mode](#mode).                                                                            |
 | `auto_model`               | `true`                                 | Read by the launcher: in a run with evidence and the model of one gene finder only, add the matching model of the other one (Vipsania `Fungi` and Tiberius `fungi`, ...), see [Matching models](../README.md#matching-models). `false` (`--no_auto_model`) runs what was given. |
 | `keep_downloads`           | `false`                                | Copy the reads downloaded from SRA to `sra_downloads/` in `outdir`. Off, they are kept in the work directory only, which saves a second copy of every library. |
-| `min_alignment_rate`       | `80`                                   | RNA-Seq and Iso-Seq libraries whose alignment rate (`samtools flagstat`, percent mapped) is below this value are dropped. If every RNA-Seq (or every Iso-Seq) library is dropped, the run stops with an error. |
+| `min_alignment_rate`       | `null` (80; 50 with rustar)            | RNA-Seq and Iso-Seq libraries whose alignment rate (percent) is below this value are dropped. Unset, the threshold is 80 for the rate of `samtools flagstat` (HISAT2, minimap2) and 50 for short reads aligned by rustar (`rnaseq_aligner: rustar`, see below). A value given applies to both. If every RNA-Seq (or every Iso-Seq) library is dropped, the run stops with an error. |
+| `rnaseq_aligner`           | `hisat2`                               | Aligner of the short-read FASTQ files, the SRA runs and the pyVARUS run (`varus.run`): `hisat2` or `rustar`, see [Short introns and the rustar aligner](#short-introns-and-the-rustar-aligner). `--rnaseq_aligner` on the command line. |
+| `min_intron_len`           | none                                   | Shortest intron in bp, from 15 to 38, for species with introns shorter than 32 bp (ciliates). Goes to the aligner, to pyVARUS and to bam2hints; below 20 only with `rnaseq_aligner: rustar` or with BAM files. See [Short introns and the rustar aligner](#short-introns-and-the-rustar-aligner). `--min_intron_len` on the command line. |
 | `strand_fix`               | `true`                                 | Recover the library strandedness of every short-read BAM before merging and StringTie (`STRAND_FIX_BAM`, `drusilla strand-fix-bam`): the protocol of each run is inferred from its spliced reads, and the `XS` tag is set on all reads of stranded runs. Reads of unstranded runs are unchanged. Not applied to Iso-Seq BAMs; pyVARUS directories bring no BAM. The per-BAM report is `intermediate/strand_fix/<bam>.strand_runs.tsv`. Set `false` to skip it. |
 | `strand_fix_run_regex`     | none                                   | Regex whose group 1 is the run id in the read names of a user BAM (`rnaseq_bam`) that pools several runs, e.g. from VARUS. Without it Drusilla's default is used (leading letters and digits, e.g. `SRR123456`). A HISAT2 BAM of the pipeline is always one run. |
 | `hc_table`                 | `"conf/hc_genes.yaml"`                 | Clade table for the combined HC flow: insect clades trigger `--drop-lone-single-exon tiberius`, `classifier_clade` names the training clade of the selection classifier that covers the clade (a clade with neither it nor `standard_thresholds: true` gets the classifier's conservative locus threshold; `standard_thresholds: true` applies the thresholds of the training clades although the classifier has not seen the clade). It does not choose the Drusilla model (`drusilla.model`). Today Vertebrata, Mammalia (`classifier_clade: vertebrates`), Insecta, Lepidoptera (`insects`), Mesangiospermae (`embryophyta`), Fungi (`fungi`), and Chlorophyta and Bacillariophyta (`standard_thresholds: true`). |
@@ -154,6 +156,7 @@ The location of the required executables is set by default so that they are avai
 | ------------------------------------ | --------------------------------------- | ------------------------------------------------------------------- |
 | `tools.hisat2`                       | `"hisat2"`                              | Path or module name for HISAT2 aligner.                             |
 | `tools.hisat2_build`                 | `"hisat2-build"`                        | Path to HISAT2 genome index builder.                                |
+| `tools.rustar`                       | `"rustar-aligner"`                      | rustar-aligner (index and alignment) with `rnaseq_aligner: rustar`. |
 | `tools.minimap2`                     | `"minimap2"`                            | Path to Minimap2 aligner (used for Iso-Seq).                        |
 | `tools.stringtie`                    | `"stringtie"`                           | Path to StringTie3 for transcript assembly.                          |
 | `tools.samtools`                     | `"samtools"`                            | Path to Samtools for BAM/FASTQ operations.                          |
@@ -173,7 +176,7 @@ The location of the required executables is set by default so that they are avai
 
 ### Aligned RNA-Seq reads (BAM)
 Already aligned short reads, for example from VARUS, go to `rnaseq_bam` as a
-list of BAM files. They skip the HISAT2 step. A BAM whose header does not say
+list of BAM files. They skip the alignment (HISAT2 or rustar). A BAM whose header does not say
 `SO:coordinate` is sorted first; a coordinate-sorted one is used as it is.
 Like the HISAT2 BAMs, user BAMs go through the strand fix (`strand_fix`); the
 run ids are taken from the read names (`strand_fix_run_regex`).
@@ -248,8 +251,10 @@ The pipeline can run pyVARUS itself, so that a run needs no RNA-Seq data of
 your own. It is off by default and only runs with `varus.run: true`
 (`--varus_species "Genus species"` on the command line sets both keys).
 `RUN_PYVARUS` asks NCBI SRA for the short-read RNA-Seq runs of the species
-(`varus runlist`), builds a HISAT2 index (`varus index`) and samples reads
-until further batches add little coverage (`varus run --keep-bam`). Its BAM
+(`varus runlist`), builds the index of the aligner (`varus index`; HISAT2, or
+rustar with `rnaseq_aligner: rustar`) and samples reads until further batches
+add little coverage (`varus run --keep-bam`; with `min_intron_len` also
+`--min-intron-len`, see [Short introns and the rustar aligner](#short-introns-and-the-rustar-aligner)). Its BAM
 is used like a BAM of `rnaseq_bam`: strand fix, StringTie assembly, intron
 hints and coverage track are made by the pipeline. It combines with
 `rnaseq_paired`, `rnaseq_single`, `rnaseq_bam` and the SRA accessions, not
@@ -276,7 +281,8 @@ Notes:
 
 - The task needs internet access and runs on the default executor with
   `threads` CPUs; its memory follows the genome size (`hisat2-build` needs
-  about 8 times the FASTA), 32 GB at least. Its time limit is 72 h.
+  about 8 times the FASTA; rustar about 30 times while it inserts the
+  junctions it has found into its index), 32 GB at least. Its time limit is 72 h.
 - sra-tools may cache downloads in `~/.ncbi/public/sra`. pyVARUS recommends
   to switch that cache off once:
   `echo '/repository/user/cache-disabled = "true"' >> ~/.ncbi/user-settings.mkfg`.
@@ -287,8 +293,94 @@ Notes:
   only with `keep_downloads: true`.
 - Short reads only. For long reads run `varus run --longreads` yourself and
   pass the directory as `isoseq_varus`.
-- Without containers, `varus` and its tools (HISAT2, SAMtools, sra-tools,
-  StringTie) must be on `PATH`.
+- Without containers, `varus` and its tools (HISAT2 or rustar-aligner,
+  SAMtools, sra-tools, StringTie) must be on `PATH`.
+
+### Short introns and the rustar aligner
+Two settings, the same as in BRAKER4 (`rnaseq_aligner`, `min_intron_len`),
+let the pipeline use RNA-Seq introns shorter than 32 bp, as in ciliates
+(*Paramecium*: most introns 20 to 35 bp; *Stentor coeruleus*: 15 and 16 bp).
+Without them nothing changes.
+
+```yaml
+rnaseq_aligner: rustar   # instead of HISAT2, for the reads and for pyVARUS
+min_intron_len: 15       # shortest intron, 15 to 38
+```
+
+On the command line: `--rnaseq_aligner rustar --min_intron_len 15`. The
+combinations:
+
+| Setting | FASTQ files and SRA runs | pyVARUS run (`varus.run`) | Intron hints (bam2hints) |
+| --- | --- | --- | --- |
+| neither (default) | HISAT2 | HISAT2 | introns from 32 bp |
+| `rnaseq_aligner: rustar` | rustar | `varus index/run --aligner rustar` | introns from 32 bp |
+| `min_intron_len: N` (N from 20) | HISAT2 `--min-intronlen N` | HISAT2, `varus run --min-intron-len N` | introns from N bp (`--minintronlen=N`) |
+| both | rustar `--alignIntronMin N` | `--aligner rustar --min-intron-len N` | introns from N bp |
+
+A test on *Stentor coeruleus* (genome in 10 kb pieces, four libraries of
+4 million read pairs, Vipsania genes given, gffcompare 0.12.10 against the
+reference; 6953 of its 7031 distinct introns are shorter than 32 bp):
+
+| Run | Transcript sens. / prec. | Intron sens. / prec. | Reference introns < 32 bp found |
+| --- | --- | --- | --- |
+| HISAT2 (default) | 57.5 / 71.7 | 9.9 / 34.6 | 10.0 % |
+| HISAT2, `min_intron_len: 20` | 57.5 / 71.7 | 9.9 / 34.6 | 10.0 % |
+| rustar | 56.7 / 72.8 | 8.3 / 35.0 | 8.3 % |
+| rustar, `min_intron_len: 15` | 60.6 / 75.4 | 33.1 / 68.7 | 33.6 % |
+
+rustar alone does about as well as HISAT2. The gain comes from the
+15 bp introns, which HISAT2 cannot align.
+
+What each part does and what to know:
+
+- **rustar.** [rustar-aligner](https://github.com/scverse/rustar-aligner)
+  is a Rust reimplementation of STAR. `RUSTAR_INDEX` builds a STAR-format
+  index of the genome (`--genomeSAindexNbases` and `--genomeChrBinNbits` set
+  from the genome length and the number of sequences, as the STAR manual
+  advises), and `RUSTAR_MAP` aligns each library in two-pass mode
+  (`--twopassMode Basic`) with the `XS` strand tag on spliced reads
+  (`--outSAMstrandField intronMotif`), which StringTie and the strand fix
+  need. The image is `gaiusaugustus/rustar:0.2.0-32fbbc1` (label `rustar`),
+  built in BRAKER4; the rustar version goes to `qc/software_versions.tsv`
+  and the methods text names the aligner.
+- **Memory and time.** rustar needs about 10 bytes of memory per genome base
+  for the index (STAR: about 30 GB for a human genome), more in the two-pass
+  alignment, which inserts the junctions of the first pass into the index:
+  `RUSTAR_INDEX` asks for 11 x the genome size + 4 GB, `RUSTAR_MAP` for
+  32 x + 8 GB, pyVARUS with rustar for 32 x + 16 GB (all at least 16 or
+  32 GB, doubled on a retry). Large plant genomes may not fit on a node; a
+  site config can lower the values with `withName`. rustar is slower than
+  HISAT2 (BRAKER4 measured 6 min against 55 s on *O. tauri*, 13 Mb,
+  2.3 million read pairs).
+- **Alignment rate.** rustar writes no unmapped reads into its BAM, so
+  `samtools flagstat` cannot tell the rate. For `min_alignment_rate` it is
+  the share of reads that rustar placed on the genome, from its
+  `Log.final.out` (STAR's format): mapped uniquely, to multiple loci, or to
+  too many loci (more than 10; flagstat counts such reads of HISAT2 as
+  mapped, too). A read pair counts only if both mates align, while flagstat
+  counts single mates, so the rate is lower than HISAT2's. On four
+  *Stentor coeruleus* libraries (4 million pairs each, the genome in 10 kb
+  pieces) rustar placed 57 to 66 % of the pairs and HISAT2 aligned 79 to
+  85 % of the reads; STAR on the full libraries placed 57 to 66 %, too.
+  The default threshold for rustar is therefore 50, not 80; a
+  `min_alignment_rate` you set applies to both aligners.
+- **HISAT2** does not align introns shorter than 20 bp: such a gap becomes a
+  deletion. `min_intron_len` below 20 is refused at startup when the
+  pipeline or pyVARUS align reads with HISAT2. With BAM files only
+  (`rnaseq_bam`) it is accepted: their introns were found by the aligner
+  that made them (for STAR, `--alignIntronMin`).
+- **Intron hints.** bam2hints drops an alignment with a gap of 15 to 31 bp
+  as a whole (its `--minintronlen` 32); with `min_intron_len` N, introns
+  from N bp give hints, also for Iso-Seq alignments. Gaps up to 14 bp are
+  still closed as deletions. pyVARUS directories (`rnaseq_varus`) bring
+  their own `hints.gff`, made with the setting of that pyVARUS run.
+- **What is not changed.** Tiberius and Vipsania predict without intron
+  hints and keep their own intron models; very short introns reach the gene
+  set through the transcripts (StringTie, TD2, Drusilla) and the intron
+  hints that `combine_genesets.py` reads. minimap2 (Iso-Seq) and miniprot
+  (proteins) keep their own limits.
+- Whether rustar gives better gene sets than HISAT2 on genomes without very
+  short introns has not been benchmarked; HISAT2 stays the default.
 
 ### StringTie assemblies
 

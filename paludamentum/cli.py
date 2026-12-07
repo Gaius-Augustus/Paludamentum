@@ -11,8 +11,9 @@ import argparse
 from typing import Sequence
 
 from . import __version__
-from .launcher import (GENEFINDER_CLI, MODE_HELP, MODES, describe_run, infer_mode, merge_run_params,
-                       run_nextflow_pipeline, varus_run)
+from .launcher import (GENEFINDER_CLI, MIN_INTRON_RANGE, MODE_HELP, MODES, RNASEQ_ALIGNERS, describe_run,
+                       infer_mode, merge_run_params, min_intron_len, rnaseq_aligner, run_nextflow_pipeline,
+                       varus_run)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -110,6 +111,15 @@ def build_parser() -> argparse.ArgumentParser:
     inputs.add_argument("--varus_email", help="Contact e-mail for NCBI Entrez in the pyVARUS run (varus.email).")
     inputs.add_argument("--varus_logan", action="store_true",
                         help="pyVARUS pre-screens the candidate SRA runs with Logan first (varus.logan).")
+    inputs.add_argument("--rnaseq_aligner", choices=RNASEQ_ALIGNERS,
+                        help="Aligner of the short-read FASTQ files, SRA runs and the pyVARUS run: hisat2 (default) "
+                             "or rustar (rustar-aligner, a Rust reimplementation of STAR; aligns introns shorter than "
+                             "20 bp, but is slower and needs about 10 bytes of memory per genome base).")
+    inputs.add_argument("--min_intron_len", type=int,
+                        help=f"Shortest intron in bp ({MIN_INTRON_RANGE[0]} to {MIN_INTRON_RANGE[1]}), for species "
+                             "with very short introns such as ciliates: goes to the aligner, pyVARUS and bam2hints. "
+                             "Default: the aligner's own minimum and intron hints from 32 bp. Below 20 only with "
+                             "--rnaseq_aligner rustar or with BAM files.")
     inputs.add_argument("--isoseq", nargs="*", default=[], help="Iso-Seq FASTQ file(s).")
     inputs.add_argument("--isoseq_bam", nargs="*", default=[],
                         help="Aligned Iso-Seq read BAM file(s) (e.g. minimap2 -ax splice:hq); they skip the alignment.")
@@ -199,6 +209,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     if varus_run(params) and infer_mode(params) in ("rnaseq", "mixed"):
         print(f"[INFO] pyVARUS samples RNA-Seq reads of '{params['varus'].get('species')}' from NCBI SRA in this run "
               "(process RUN_PYVARUS; its node needs internet access)")
+    if rnaseq_aligner(params) == "rustar" or min_intron_len(params) is not None:
+        shortest = min_intron_len(params)
+        print(f"[INFO] Short reads: aligner {rnaseq_aligner(params)}, shortest intron "
+              f"{f'{shortest} bp (min_intron_len)' if shortest is not None else 'the default of the aligner'}")
     qc = params.get("qc") if isinstance(params.get("qc"), dict) else {}
     if not qc.get("busco_lineage"):
         print("[INFO] Completeness assessment off (no busco_lineage)")

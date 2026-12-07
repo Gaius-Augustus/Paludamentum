@@ -49,7 +49,11 @@ def bpText(value) {
 
 // A number as written in the params (0.5, 3, 1e-5)
 def numText(value) {
-    return value == null ? '' : value.toString()
+    if( value == null ) return ''
+    // 80.0 (a float threshold) as 80
+    if( value instanceof Number && !(value instanceof Integer || value instanceof Long) && value == Math.floor(value as double) )
+        return ((value as double) as long).toString()
+    return value.toString()
 }
 
 def capitalized(String s) {
@@ -185,13 +189,24 @@ def methodsTranscripts(Map ctx, Map run) {
     // used before the unification.
     def oneAssembly = run.mode in ['rnaseq', 'isoseq', 'mixed']
     def aligned = []
+    // the short-read aligner (rnaseq_aligner) and the shortest intron (min_intron_len)
+    def rustar = run.aligner == 'rustar'
+    def minIntron = run.minIntron
 
     if( shortReads && run.shortFastq ) {
         def kinds = joinAnd([run.shortPaired ? 'paired-end' : null, run.shortSingle ? 'single-end' : null])
         if( run.shortSra )
             s << 'RNA-Seq runs were downloaded from the NCBI Sequence Read Archive with `prefetch` and `fasterq-dump`.'
-        s << "Short ${kinds} RNA-Seq reads were aligned to the genome with HISAT2 ${cite(ctx, ['hisat2'])}, " +
-             "and the alignments were sorted with SAMtools ${cite(ctx, ['samtools'])}."
+        if( rustar )
+            s << "Short ${kinds} RNA-Seq reads were aligned to the genome with rustar-aligner ${cite(ctx, ['rustar'])}, " +
+                 "a Rust reimplementation of STAR ${cite(ctx, ['star'])}, in two-pass mode (`--twopassMode Basic`), " +
+                 'with the XS strand tag on spliced reads (`--outSAMstrandField intronMotif`)' +
+                 (minIntron ? " and introns from ${minIntron} bp (`--alignIntronMin ${minIntron}`)" : '') +
+                 "; the sorted alignment files were checked with SAMtools ${cite(ctx, ['samtools'])}."
+        else
+            s << "Short ${kinds} RNA-Seq reads were aligned to the genome with HISAT2 ${cite(ctx, ['hisat2'])}" +
+                 (minIntron ? " with introns from ${minIntron} bp (`--min-intronlen ${minIntron}`)" : '') +
+                 ", and the alignments were sorted with SAMtools ${cite(ctx, ['samtools'])}."
         aligned << 'short-read'
     }
     if( shortReads && run.shortBam ) {
@@ -200,9 +215,13 @@ def methodsTranscripts(Map ctx, Map run) {
              ' where their header did not declare that order.'
     }
     if( shortReads && run.varusRun ) {
+        def starCited = ctx.used.contains('star')
+        def varusAligner = !rustar ? "HISAT2 ${cite(ctx, ['hisat2'])}" :
+            "rustar-aligner ${cite(ctx, ['rustar'])}" + (starCited ? '' : ", a Rust reimplementation of STAR ${cite(ctx, ['star'])},")
         s << "Short RNA-Seq reads of *${run.varusSpecies}* were sampled from the NCBI Sequence Read Archive with pyVARUS, " +
              "the successor of VARUS ${cite(ctx, ['varus'])}, which downloads batches of the runs of the species and " +
-             "aligns them to the genome with HISAT2 ${cite(ctx, ['hisat2'])} until further batches add little coverage" +
+             "aligns them to the genome with ${varusAligner} until further batches add little coverage" +
+             (minIntron ? ", with introns from ${minIntron} bp (`--min-intron-len ${minIntron}`)" : '') +
              (run.varusLogan ? "; the candidate runs were first screened with their Logan contigs ${cite(ctx, ['logan'])}" : '') +
              '. Its alignment file was used like a provided one.'
     }
@@ -219,9 +238,17 @@ def methodsTranscripts(Map ctx, Map run) {
              (ctx.used.contains('samtools') ? '' : " ${cite(ctx, ['samtools'])}") +
              ' where their header did not declare that order.'
     }
-    if( aligned )
-        s << "${capitalized(joinAnd(aligned))} libraries with an alignment rate below ${numText(run.minAlignmentRate)} % " +
+    // rustar writes no unmapped reads into its BAM: the rate of its libraries
+    // comes from its log and has its own threshold (minAlignmentRate)
+    def byRustar = rustar && aligned.contains('short-read')
+    def flagstatLibs = byRustar ? aligned - ['short-read'] : aligned
+    if( byRustar )
+        s << "Short-read libraries of which rustar-aligner placed less than ${numText(run.minAlignmentRateRustar)} % " +
+             'of the reads on the genome (uniquely, at multiple loci or at too many loci, from its log) were discarded.'
+    if( flagstatLibs ) {
+        s << "${capitalized(joinAnd(flagstatLibs))} libraries with an alignment rate below ${numText(run.minAlignmentRate)} % " +
              '(`samtools flagstat`) were discarded.'
+    }
     if( shortReads && (run.shortFastq || run.shortBam || run.varusRun) && run.strandFix )
         s << 'The library strandedness of every short-read alignment file was inferred from its spliced reads ' +
              '(read orientation against the XS strand tag of the aligner), and the XS tag was set on all reads of ' +
@@ -230,8 +257,9 @@ def methodsTranscripts(Map ctx, Map run) {
     def bams = (shortReads && (run.shortFastq || run.shortBam || run.varusRun)) || (longReads && (run.isoFastq || run.isoBam))
     if( bams )
         s << 'The alignments of all libraries of a read type were merged with SAMtools, and intron hints were ' +
-             "extracted from them with bam2hints of AUGUSTUS ${cite(ctx, ['augustus'])} and " +
-             '`filterIntronsFindStrand.pl`, which assigns the strand of an intron from its splice site dinucleotides.'
+             "extracted from them with bam2hints of AUGUSTUS ${cite(ctx, ['augustus'])}" +
+             (minIntron ? " (introns from ${minIntron} bp instead of 32 bp, `--minintronlen=${minIntron}`)" : '') +
+             ' and `filterIntronsFindStrand.pl`, which assigns the strand of an intron from its splice site dinucleotides.'
     def varus = []
     if( shortReads && run.shortVarus ) varus << 'short reads'
     if( longReads && run.isoVarus ) varus << 'Iso-Seq reads'

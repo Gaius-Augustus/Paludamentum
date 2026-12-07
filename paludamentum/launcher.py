@@ -99,9 +99,15 @@ TOP_LEVEL_CLI_KEYS = (
     "rnaseq_single", "rnaseq_paired", "rnaseq_bam", "rnaseq_varus",
     "rnaseq_sra_single", "rnaseq_sra_paired", "isoseq", "isoseq_bam", "isoseq_sra", "isoseq_varus", "mixed_varus",
     "stringtie", "rnaseq_stringtie", "isoseq_stringtie", "chains", "mode", "scoring_matrix", "translation_table",
+    "rnaseq_aligner", "min_intron_len",
 )
 # NCBI translation tables every step handles (lib_nf/functions.nf translationTables).
 TRANSLATION_TABLES = (1, 6, 10, 15, 29, 30)
+# Short-read aligners (params.rnaseq_aligner) and the range of params.min_intron_len
+# (lib_nf/functions.nf rnaseqAligners, minIntronRange, hisat2MinIntron)
+RNASEQ_ALIGNERS = ("hisat2", "rustar")
+MIN_INTRON_RANGE = (15, 38)
+HISAT2_MIN_INTRON = 20
 # Post-processing keys of the command line are nested: see BLOCK_CLI_KEYS.
 GENEFINDER_CLI_KEYS: Dict[str, Tuple[str, ...]] = {
     "tiberius": ("model_cfg", "model_dir", "result", "min_split_size", "max_files", "max_parallel", "batch_size",
@@ -583,6 +589,31 @@ def translation_table(params: Dict) -> int:
     return table
 
 
+def rnaseq_aligner(params: Dict) -> str:
+    """params.rnaseq_aligner (default hisat2), or SystemExit for another aligner."""
+    raw = params.get("rnaseq_aligner")
+    aligner = str(raw).strip().lower() if raw is not None and str(raw).strip() else "hisat2"
+    if aligner not in RNASEQ_ALIGNERS:
+        raise SystemExit(f"rnaseq_aligner: '{raw}' is not supported; 'hisat2' (default) or 'rustar'.")
+    return aligner
+
+
+def min_intron_len(params: Dict):
+    """params.min_intron_len as an int, None if unset, or SystemExit outside MIN_INTRON_RANGE."""
+    raw = params.get("min_intron_len")
+    if raw is None or str(raw).strip().lower() in ("", "null"):
+        return None
+    lo, hi = MIN_INTRON_RANGE
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        value = None
+    if value is None or not lo <= value <= hi:
+        raise SystemExit(f"min_intron_len: '{raw}' is not supported; an intron length from {lo} to {hi} bp, or "
+                         "null (default: the aligner's own minimum and intron hints from 32 bp).")
+    return value
+
+
 def gene_finder_models(params: Dict) -> Tuple[bool, bool]:
     """(Tiberius model or result given, Vipsania model or result given). With another translation table
     than 1, Vipsania needs no model: it is trained from scratch on the genome."""
@@ -625,6 +656,15 @@ def check_mode(params: Dict) -> str:
         problems.append(f"translation_table {table}: Tiberius has no model for this genetic code. Leave "
                         "tiberius.model_cfg (--model_cfg) out: Vipsania, trained from scratch on the genome, is the "
                         "ab initio gene finder.")
+    # the aligner of the short reads and the shortest intron: HISAT2 aligns no intron below 20 bp. The
+    # check applies only when the run aligns reads itself (FASTQ files, SRA runs, a pyVARUS run).
+    aligner, shortest = rnaseq_aligner(params), min_intron_len(params)
+    aligns = mode in ("rnaseq", "mixed") and (has_any(params, ("rnaseq_single", "rnaseq_paired", "rnaseq_sra_single",
+                                                               "rnaseq_sra_paired")) or varus_run(params))
+    if aligns and aligner == "hisat2" and shortest is not None and shortest < HISAT2_MIN_INTRON:
+        problems.append(f"min_intron_len {shortest} needs rnaseq_aligner rustar (--rnaseq_aligner rustar): HISAT2 does "
+                        f"not align introns shorter than {HISAT2_MIN_INTRON} bp. Or set min_intron_len to "
+                        f"{HISAT2_MIN_INTRON} or more, or give BAM files (rnaseq_bam).")
     if varus_run(params):
         species = str((params.get("varus") or {}).get("species") or "").strip()
         if not species:
@@ -1143,6 +1183,10 @@ def validate_executables(
             check_command(cmd, label)
         for key, cmd, label in postprocess_tools(params):
             check_command(cmd, label)
+        if rnaseq_aligner(params) == "rustar":
+            overrides = params.get("tools") if isinstance(params.get("tools"), dict) else {}
+            check_command(str(overrides.get("rustar") or "rustar-aligner"),
+                          "rustar-aligner (params.tools.rustar, rnaseq_aligner rustar)")
 
         for name, cli in GENEFINDER_CLI.items():
             finder_cfg = params.get(name) or {}

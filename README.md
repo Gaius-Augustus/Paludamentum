@@ -210,8 +210,9 @@ or replace steps of the run. Every input can be given on the command line
 | `isoseq_bam` | aligned Iso-Seq reads (for example `minimap2 -ax splice:hq -uf`); they skip the alignment |
 | `isoseq_stringtie` | StringTie assembly (GTF, `stringtie -L`) of the Iso-Seq reads, one file; instead of the reads, or with the reads it was made from |
 | `rnaseq_sra_paired`, `rnaseq_sra_single`, `isoseq_sra` | SRA run accessions, downloaded by the pipeline; an accession whose download fails twice is dropped with an `Error is ignored` note, and `-resume` tries it again |
+| `rnaseq_aligner` (`--rnaseq_aligner`), `min_intron_len` (`--min_intron_len`) | aligner of the short reads and of pyVARUS (`hisat2`, default, or `rustar`), and the shortest intron for species with very short introns such as ciliates (15 to 38; below 20 only with `rustar`); see [Short introns and the rustar aligner](docs/parameters.md#short-introns-and-the-rustar-aligner) |
 | `keep_downloads` | copy the reads downloaded from SRA to `sra_downloads/` in `outdir`; default false, they stay in the work directory only |
-| `min_alignment_rate` | libraries whose alignment rate (percent mapped) is below this value are dropped; default 80. If all RNA-Seq (or all Iso-Seq) libraries are dropped, the run stops with an error |
+| `min_alignment_rate` | libraries whose alignment rate (percent mapped) is below this value are dropped; default 80, and 50 for short reads aligned by rustar (its rate counts a pair only with both mates aligned, see [docs/parameters.md](docs/parameters.md#short-introns-and-the-rustar-aligner)). If all RNA-Seq (or all Iso-Seq) libraries are dropped, the run stops with an error |
 
 ### Existing StringTie assemblies
 
@@ -301,6 +302,10 @@ run, and can be combined with your own reads or BAM files. Notes:
   from which `varus replay` rebuilds the alignments
   (`VARUS.manifest.tsv`, `VARUS.splicedb.log.gz`). The BAM itself is kept in
   the output directory only with `keep_downloads: true`.
+- pyVARUS aligns with the aligner of the run, HISAT2 by default:
+  `--rnaseq_aligner rustar` makes it align with rustar, and with
+  `--min_intron_len N` it aligns introns from N bp (below 20 only with
+  rustar), see [Short introns and the rustar aligner](docs/parameters.md#short-introns-and-the-rustar-aligner).
 - All options are listed in
   [docs/parameters.md](docs/parameters.md#pyvarus-inside-the-pipeline).
 
@@ -542,6 +547,9 @@ Tiberius model.
 The Vipsania models use the standard genetic code. For ciliates and other
 genomes with another code, set `--translation_table` instead of `--model`,
 see [Genomes with another genetic code](#genomes-with-another-genetic-code).
+Many ciliates also have introns shorter than HISAT2 aligns (*Stentor
+coeruleus*: 15 and 16 bp): add `--rnaseq_aligner rustar --min_intron_len 15`,
+see [Short introns and the rustar aligner](docs/parameters.md#short-introns-and-the-rustar-aligner).
 
 ### Genomes with another genetic code
 
@@ -649,6 +657,8 @@ before you use it in a publication.
 **Transcript evidence**
 
 - **HISAT2** (alignment of short reads). Kim D, Paggi JM, Park C, Bennett C, Salzberg SL. Graph-based genome alignment and genotyping with HISAT2 and HISAT-genotype. Nature Biotechnology. 2019;37(8):907-915. [doi:10.1038/s41587-019-0201-4](https://doi.org/10.1038/s41587-019-0201-4)
+- **rustar-aligner** (alignment of short reads with `rnaseq_aligner: rustar`). Ferguson J. rustar-aligner: a Rust reimplementation of the STAR RNA-seq aligner. 2026. <https://github.com/scverse/rustar-aligner>
+- **STAR** (the aligner that rustar-aligner reimplements). Dobin A, Davis CA, Schlesinger F, Drenkow J, Zaleski C, Jha S, Batut P, Chaisson M, Gingeras TR. STAR: ultrafast universal RNA-seq aligner. Bioinformatics. 2013;29(1):15-21. [doi:10.1093/bioinformatics/bts635](https://doi.org/10.1093/bioinformatics/bts635)
 - **minimap2** (alignment of Iso-Seq reads). Li H. Minimap2: pairwise alignment for nucleotide sequences. Bioinformatics. 2018;34(18):3094-3100. [doi:10.1093/bioinformatics/bty191](https://doi.org/10.1093/bioinformatics/bty191)
 - **SAMtools** (processing of alignments). Danecek P, Bonfield JK, Liddle J, Marshall J, Ohan V, Pollard MO, Whitwham A, Keane T, McCarthy SA, Davies RM, Li H. Twelve years of SAMtools and BCFtools. GigaScience. 2021;10(2):giab008. [doi:10.1093/gigascience/giab008](https://doi.org/10.1093/gigascience/giab008)
 - **AUGUSTUS (bam2hints)** (intron hints from read alignments). Stanke M, Diekhans M, Baertsch R, Haussler D. Using native and syntenically mapped cDNA alignments to improve *de novo* gene finding. Bioinformatics. 2008;24(5):637-644. [doi:10.1093/bioinformatics/btn013](https://doi.org/10.1093/bioinformatics/btn013)
