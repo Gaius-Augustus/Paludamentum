@@ -264,13 +264,14 @@ def methodsTranscripts(Map ctx, Map run) {
              ' where their header did not declare that order.'
     }
     // rustar writes no unmapped reads into its BAM: the rate of its libraries
-    // comes from its log and has its own threshold (minAlignmentRate)
+    // comes from its log and has its own threshold (minAlignmentRate); a
+    // threshold of 0 discards no library and gets no sentence
     def byRustar = rustar && aligned.contains('short-read')
     def flagstatLibs = byRustar ? aligned - ['short-read'] : aligned
-    if( byRustar )
+    if( byRustar && (run.minAlignmentRateRustar as float) > 0 )
         s << "Short-read libraries of which rustar-aligner placed less than ${numText(run.minAlignmentRateRustar)} % " +
              'of the reads on the genome (uniquely, at multiple loci or at too many loci, from its log) were discarded.'
-    if( flagstatLibs ) {
+    if( flagstatLibs && (run.minAlignmentRate as float) > 0 ) {
         s << "${capitalized(joinAnd(flagstatLibs))} libraries with an alignment rate below ${numText(run.minAlignmentRate)} % " +
              '(`samtools flagstat`) were discarded.'
     }

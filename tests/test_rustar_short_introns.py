@@ -256,6 +256,18 @@ def test_default_methods_text_names_hisat2_and_the_longest_intron(tmp_path: Path
 
 @pytest.mark.nextflow
 @needs_nextflow
+def test_min_alignment_rate_0_discards_nothing_and_says_nothing(tmp_path: Path) -> None:
+    params = {**BOTH_FINDERS, **EVIDENCE["rnaseq"], **RUSTAR, "min_alignment_rate": 0,
+              "rnaseq_single": [str(DATA / "reads_1.fastq")]}
+    proc, _ = run_pipeline(tmp_path, params)
+    assert_ok(proc)
+    methods = (tmp_path / "out" / "methods.md").read_text()
+    assert "aligned to the genome with rustar-aligner" in methods
+    assert "placed less than" not in methods and "alignment rate below" not in methods
+
+
+@pytest.mark.nextflow
+@needs_nextflow
 def test_max_intron_len_of_the_run_wins_over_the_clade(tmp_path: Path) -> None:
     proc, _ = run_pipeline(tmp_path, {**BOTH_FINDERS, **EVIDENCE["rnaseq"], "max_intron_len": 30000})
     assert_ok(proc)
