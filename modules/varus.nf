@@ -1,4 +1,5 @@
 nextflow.enable.dsl=2
+include { rnaseqAligner; minIntronOption; maxIntronOption } from '../lib_nf/functions.nf'
 
 // One pyVARUS output directory (rnaseq_varus, isoseq_varus, mixed_varus).
 // varusInputs in lib_nf/functions.nf has checked the files and the mode; here
@@ -63,10 +64,17 @@ process MERGE_INTRON_HINTS {
 
 // pyVARUS inside the pipeline (params.varus.run with params.varus.species; off
 // by default): `varus runlist` asks NCBI SRA for the short-read RNA-Seq runs of
-// the species, `varus index` builds a HISAT2 index, and `varus run` samples
-// reads until the genes are covered (downloads batches of the runs and aligns
-// them). --keep-bam keeps VARUS.bam, which the pipeline reads like a BAM of
-// rnaseq_bam (strand fix, merge, StringTie, intron hints, coverage track).
+// the species, `varus index` builds the index of the aligner, and `varus run`
+// samples reads until the genes are covered (downloads batches of the runs and
+// aligns them). --keep-bam keeps VARUS.bam, which the pipeline reads like a BAM
+// of rnaseq_bam (strand fix, merge, StringTie, intron hints, coverage track).
+// The aligner is params.rnaseq_aligner (pyVARUS >= 2.2.0): HISAT2 (default,
+// index genome_index/hisatidx) or rustar (--aligner rustar, index directory
+// genome_index/rustaridx). params.min_intron_len goes to `varus run
+// --min-intron-len` (HISAT2 --min-intronlen, rustar --alignIntronMin; below 20
+// only with rustar, which main.nf checks), the longest intron (maxIntronLen:
+// max_intron_len, the clade's value or 500000) to `varus run --max-intron-len`
+// (pyVARUS >= 2.3.0).
 // The task needs internet access (NCBI Entrez, SRA; Logan's S3 bucket with
 // varus.logan) and the CPUs and memory of an alignment task: it runs on the
 // default executor, not on the submitting host like the downloads. A site
@@ -79,8 +87,10 @@ process MERGE_INTRON_HINTS {
 process RUN_PYVARUS {
   tag "${species}"
   label 'pyvarus'
-  // hisat2-build needs about 8 x the genome FASTA in memory (pyVARUS, measured on wheat)
-  memory { "${Math.max(32, Math.ceil(9 * genome.size() / 1e9 + 8) as int) * task.attempt} GB" }
+  // hisat2-build needs about 8 x the genome FASTA in memory (pyVARUS, measured
+  // on wheat); rustar about 30 x while it inserts the junctions it has found
+  // into its index (pyVARUS nextflow/varus.nf: 32 x + 16 GB)
+  memory { "${Math.max(32, Math.ceil((rnaseqAligner(params) == 'rustar' ? 32 * genome.size() / 1e9 + 16 : 9 * genome.size() / 1e9 + 8)) as int) * task.attempt} GB" }
   time '72h'
 
   publishDir "${params.outdir}/varus", mode: 'copy', overwrite: true,
@@ -108,18 +118,28 @@ process RUN_PYVARUS {
   def maxBatches = (v.max_batches ?: 1000) as int
   def logan = (v.logan == true || v.logan?.toString()?.toLowerCase() == 'true') ? '--logan' : ''
   def extra = v.extra_args ?: ''
+  def rustar = rnaseqAligner(params) == 'rustar'
+  def alignerArg = rustar ? '--aligner rustar' : ''
+  def index = rustar ? 'genome_index/rustaridx' : 'genome_index/hisatidx'
+  def minIntron = minIntronOption(params, 'varus')
+  def maxIntron = maxIntronOption(params, 'varus')
+  // rustar writes the external-memory files of its suffix array build to
+  // $TMPDIR, which must not be the 64 MB /tmp of a --contain container
+  // (RUSTAR_INDEX in modules/rnaseq.nf)
+  def tmpdir = rustar ? 'export TMPDIR="$PWD/rustar_tmp"; mkdir -p "$TMPDIR"' : ''
   """
   set -euo pipefail
+  ${tmpdir}
   varus runlist '${species}' --outdir . ${email} ${maxRuns}
   if ! grep -q '^[^@#]' Runlist.tsv 2>/dev/null; then
       echo "pyVARUS: NCBI SRA lists no short-read RNA-Seq run of '${species}' (varus.species). Check the name, or give reads, a BAM or SRA accessions instead." >&2
       exit 1
   fi
-  varus index ${genome} --outdir genome_index --threads ${task.cpus}
+  varus index ${genome} --outdir genome_index --threads ${task.cpus} ${alignerArg}
   set +e
   varus run '${species}' ${genome} \\
-      --runlist Runlist.tsv --index genome_index/hisatidx --outdir . \\
-      --threads ${task.cpus} --max-batches ${maxBatches} --keep-bam ${logan} ${extra}
+      --runlist Runlist.tsv --index ${index} --outdir . \\
+      --threads ${task.cpus} --max-batches ${maxBatches} --keep-bam ${alignerArg} ${minIntron} ${maxIntron} ${logan} ${extra}
   rc=\$?
   set -e
   if [ "\$rc" -eq 3 ]; then
@@ -128,8 +148,9 @@ process RUN_PYVARUS {
   fi
   [ "\$rc" -eq 0 ] || exit "\$rc"
   mv VARUS.bam pyvarus_run.bam
-  # the HISAT2 index and the per-batch directories are not needed any more
+  # the index of the aligner and the per-batch directories are not needed any more
   rm -r genome_index
+  rm -rf rustar_tmp
   if [ -d batches ]; then rm -r batches; fi
   """
 

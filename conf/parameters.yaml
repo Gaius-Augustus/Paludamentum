@@ -39,6 +39,18 @@ genome: /path/to/genome.fa
 #   logan: false                 # pre-screen the SRA runs with Logan first
 #   max_batches: 1000            # upper bound of download iterations
 
+# Aligner of the short reads and of pyVARUS: hisat2 (default) or rustar, and
+# the shortest intron for species with very short introns (ciliates), 15 to
+# 38; below 20 only with rustar (docs/parameters.md, "Short introns and the
+# rustar aligner").
+# rnaseq_aligner: rustar
+# min_intron_len: 15
+# The longest intron (aligners, pyVARUS, intron hints): default the value of
+# the clade in conf/hc_genes.yaml (20000 for Fungi, Chlorophyta and
+# Bacillariophyta), else 500000. Set it for compact genomes outside those
+# clades, above all with rustar (docs/parameters.md, "Longest intron").
+# max_intron_len: 20000
+
 # StringTie assembly (GTF) made outside the pipeline, from short reads, Iso-Seq
 # or both: exactly one file, with the cov and TPM attributes. The reads it was
 # made from may come with it (coverage track and intron hints only, nothing is
@@ -135,7 +147,7 @@ genome: /path/to/genome.fa
 # outdir: results                # the launcher sets <genefinder>_results
 # threads: 48                    # CPUs reserved per task
 # mode: null                     # inferred: abinitio, proteins, rnaseq, isoseq, mixed
-# min_alignment_rate: 80         # libraries below this mapping rate are dropped
+# min_alignment_rate: 80         # libraries below this mapping rate are dropped (default 80; 50 with rnaseq_aligner rustar)
 # hc_table: conf/hc_genes.yaml   # clade of the gene finder model (insect flag, classifier clade, standard_thresholds)
 # auto_model: true               # one model given in a run with evidence: the launcher adds the matching
 #                                # model of the other gene finder (README, "Matching models")

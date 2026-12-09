@@ -113,7 +113,7 @@ def test_container_tags_of_base_config():
 
 
 IMAGE_LABELS = {"container", "tiberius", "vipsania", "drusilla", "postprocess", "busco", "feelnc",
-                "omark", "fantasia"}
+                "omark", "fantasia", "pyvarus", "rustar"}
 
 
 def test_every_process_has_at_most_one_image_label():

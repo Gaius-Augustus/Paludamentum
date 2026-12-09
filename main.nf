@@ -3,7 +3,7 @@ nextflow.enable.dsl=2
 include { CONCAT_HINTS; EMPTY_FILE } from './modules/util.nf'
 include { PROTEIN_FROM_GFF } from './modules/genefinder.nf'
 include { MERGE_BAMS as MERGE_BAMS_ALL } from './modules/rnaseq.nf'
-include { translationTable; inferMode; normalizeMode; resolveGenefinder; genefinderEnabled; asList; gtfFiles; varusInputs; hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitValue; tLocusAuto; truthy } from './lib_nf/functions.nf'
+include { translationTable; checkAlignerParams; minimap2MaxIntron; minAlignmentRate; inferMode; normalizeMode; resolveGenefinder; genefinderEnabled; asList; gtfFiles; varusInputs; hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitValue; tLocusAuto; truthy } from './lib_nf/functions.nf'
 include { citationsText } from './lib_nf/citations.nf'
 include { methodsText } from './lib_nf/methods.nf'
 
@@ -88,6 +88,13 @@ workflow {
       log.warn "isoseq_stringtie is not used in mode '${MODE}'."
     if( hasIsoBam && !(MODE in ['isoseq', 'mixed']) )
       log.warn "isoseq_bam is not used in mode '${MODE}'."
+    // Short-read aligner, shortest and longest intron (rnaseq_aligner,
+    // min_intron_len, max_intron_len): the pipeline aligns FASTQ files and SRA
+    // runs, pyVARUS its batches
+    def alignsShort = MODE in ['rnaseq', 'mixed'] && (hasPaired || hasSingle || hasVarusRun)
+    def ALIGN = checkAlignerParams(params, alignsShort)
+    if( ALIGN.aligner != 'hisat2' && !alignsShort )
+      log.warn "rnaseq_aligner '${ALIGN.aligner}' is not used: this run aligns no short reads (FASTQ files, SRA runs or a pyVARUS run)."
     if( MODE == 'proteins' && !hasProteins )
       error "params.mode '${MODE}' needs protein evidence (proteins or odb12Partitions)."
     // species kept of a large protein database (PREPROCESS_PROTEINDB); 0 keeps it whole
@@ -207,6 +214,15 @@ workflow {
     def haveShortBam = MODE in ['mixed', 'rnaseq'] && (hasPaired || hasSingle || hasBAM || hasVarusRun)
     def haveLongBam  = MODE in ['mixed', 'isoseq'] && (hasIso || hasIsoBam)
     def haveReadsBam = haveShortBam || haveLongBam
+    // Longest intron of the aligners, pyVARUS and bam2hints (checkAlignerParams):
+    // max_intron_len, else the value of the clade in the HC table, else 500000
+    if( haveReadsBam ) {
+      def why = ALIGN.maxIntronSource == 'max_intron_len' ? 'max_intron_len' :
+                ALIGN.maxIntronSource == 'clade' ? "clade ${ALIGN.maxIntronClade} in the HC table" :
+                ALIGN.maxIntronClade ? "default: no max_intron_len for ${ALIGN.maxIntronClade} in the HC table" :
+                'default: no clade of a gene finder model'
+      log.info "Longest intron: ${ALIGN.maxIntron} bp (${why})"
+    }
     def asmHints = (useStringtie || useShortAsm || useLongAsm) && !haveReadsBam
     // Mixed run in which one read type came as an assembly only and the other
     // one has alignments: the intron hints of that type are those of its
@@ -283,7 +299,11 @@ workflow {
         shortPaired: hasPaired, shortSingle: hasSingle,
         shortSra: asList(params.rnaseq_sra_paired).size() > 0 || asList(params.rnaseq_sra_single).size() > 0,
         isoSra: asList(params.isoseq_sra).size() > 0,
-        minAlignmentRate: params.min_alignment_rate ?: 80,
+        minAlignmentRate: minAlignmentRate(params, false), minAlignmentRateRustar: minAlignmentRate(params, true),
+        // short-read aligner of the FASTQ files, SRA runs and the pyVARUS run, and the shortest intron
+        aligner: ALIGN.aligner, minIntron: ALIGN.minIntron,
+        // the longest intron (max_intron_len, the clade's value or 500000), and minimap2's -G (below 200 kb only)
+        maxIntron: ALIGN.maxIntron, isoMaxIntron: ALIGN.maxIntron < minimap2MaxIntron() ? ALIGN.maxIntron : null,
         // the strand fix runs on the BAMs that StringTie assembles (not with a given assembly)
         strandFix: !hasStringtie && !useShortAsm && (params.strand_fix == null || truthy(params.strand_fix)),
         // the transcript filter in front of Drusilla (off by default: Drusilla gets all transcripts)
@@ -476,7 +496,7 @@ workflow {
       def asmModeLong  = (useStringtie || useLongAsm || (jointAsm && chainFiles)) ? 'none' : 'merged'
       def re = (MODE in ['mixed','rnaseq']) \
         ? RNASEQ_EVIDENCE(inp.genome, params, asmModeShort) \
-        : [hints: empty_file, asm_gtf: nextflow.Channel.empty(), bam: nextflow.Channel.empty()]
+        : [hints: empty_file, asm_gtf: nextflow.Channel.empty(), bam: nextflow.Channel.empty(), versions: nextflow.Channel.empty()]
       def ie = (MODE in ['mixed','isoseq']) \
         ? ISOSEQ_EVIDENCE(inp.genome, params, asmModeLong) \
         : [hints: empty_file, asm_gtf: nextflow.Channel.empty(), bam: nextflow.Channel.empty()]
@@ -570,7 +590,8 @@ workflow {
 
       final_gff = hc.gff
       genome_chunks = ab.chunks
-      genefinder_versions = ab.versions.mix(hc.versions)
+      // with the version line of rustar-aligner when it aligned the reads
+      genefinder_versions = ab.versions.mix(hc.versions, re.versions)
       post_prefix = 'combined'
 
       // UTRs: use the one StringTie assembly as asm_short (same as today's
