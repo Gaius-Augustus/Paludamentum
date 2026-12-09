@@ -228,6 +228,7 @@ vipsania:
 #   split_loci: cds              # every mode: models sharing no CDS base with a selected gene become genes of their own (span: no span overlap; null = off)
 #   t_locus_auto: true           # classifier mode: choose the locus threshold among the run's and ...
 #   t_locus_ladder: '0.2,0.15,0.1,0.05,0.03,0.02,0.01'   # ... these by the run's intron hints
+#   t_locus_auto_mixed: false    # mixed mode (short and Iso-Seq reads): the ladder only when this is true
 #   t_locus_rule: precision      # precision: the lowest threshold whose intron precision is at most ...
 #   t_locus_precision_drop: 0.5  # ... this many points below that at the run's threshold; f1: the highest intron F1
 #   t_locus_busco_tolerance: 1.0 # ab initio combination (no intron hints, needs qc.busco_lineage): BUSCO tolerance

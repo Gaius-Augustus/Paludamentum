@@ -242,6 +242,9 @@ def test_locus_threshold_introns_gets_the_rule_and_the_drop():
     assert "c.t_locus_precision_drop != null ? c.t_locus_precision_drop : 0.5" in call
     base = (ROOT / "conf" / "base.config").read_text()
     assert re.search(r"^\s*t_locus_auto\s*=\s*true\s*$", base, re.M)
+    assert re.search(r"^\s*t_locus_auto_mixed\s*=\s*false\s*$", base, re.M)   # mixed mode: off by default
+    hc = (ROOT / "subworkflows" / "hc_combined.nf").read_text()
+    assert "def auto = tLocusAuto(params_map, mixed as boolean)" in hc
     assert re.search(r"^\s*t_locus_rule\s*=\s*'precision'\s*$", base, re.M)
     assert re.search(r"^\s*t_locus_precision_drop\s*=\s*0\.5\s*$", base, re.M)
 

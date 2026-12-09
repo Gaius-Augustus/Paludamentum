@@ -338,7 +338,8 @@ start later than the Vipsania model in about a third of the loci), and the
 classifier rewards agreement.
 
 With `combine.t_locus_auto` (on by default on this branch; classifier mode;
-`combine.t_locus` overrides it) the combine step runs twice. The first run (`--t-locus-ladder`) also writes the
+`combine.t_locus` overrides it; in mixed mode only with
+`combine.t_locus_auto_mixed`, see below) the combine step runs twice. The first run (`--t-locus-ladder`) also writes the
 gene sets selected at the run's locus threshold and at each lower threshold of
 `combine.t_locus_ladder` (`0.2,0.15,0.1,0.05,0.03,0.02,0.01`) to `ladder/`
 (`intermediate/locus_threshold/` holds its report, settings and `ladder.tsv`).
