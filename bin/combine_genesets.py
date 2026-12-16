@@ -58,6 +58,13 @@ RNA-Seq rescue (--rescue-rna-introns N --rescue-rna-cov C --rescue-rna-p P, off 
 candidate with at least N introns, all of them supported by RNA-Seq, at least C of its CDS covered by reads
 and P >= P; reason primary_rna_rescue (a candidate that also qualifies for another rescue keeps that reason).
 Needs --introns and --coverage.
+BUSCO markers (--busco-candidates TSV [--busco-genome-models GFF3], classifier and tier rules): after the selection,
+every BUSCO that a candidate has complete (compleasm protein mode on the proteins of the four gene sets) but no
+selected transcript has becomes complete again: a complete candidate becomes the primary transcript of the gene it
+overlaps, a gene of its own, or replaces the several genes it spans (reason primary_busco; transcripts it pushes out
+that would not be isoforms: replaced_busco); a candidate overlapping a selected gene with another BUSCO complete is
+not taken. A BUSCO that no candidate has complete gets the gene model of busco_genome_models.py, if it has a valid
+one (reason primary_busco_genome, tool busco_genome).
 Order of the rescues (rescue_pick): a locus takes a candidate of the protein rescue if it has one, else one of
 the DIAMOND rescue, else one of the RNA-Seq rescue, each time the one with the highest P. An RNA-supported
 candidate is often a partial model cut at a transcript boundary with a higher P than the full-length,
@@ -1198,6 +1205,7 @@ def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=froze
     threshold ladder: a lower t_locus adds loci but does not replace a rescued model)."""
     t_rescue = t_locus if t_rescue is None else max(t_rescue, t_locus)
     overlap = SPLIT_OVERLAP['span' if split is True else split] if split else None
+    drop_busco_genome(by_cl)              # gene models of busco_enforce from a previous selection (ladder)
     for s, pi in zip(S, p):
         s['p_clf'] = float(pi)
     for members in by_cl.values():
@@ -1228,6 +1236,188 @@ def classifier_select(S, by_cl, p, t_locus, t_iso, unselectable, rescuable=froze
                 s['keep'], s['why'] = True, 'isoform_classifier'
             else:
                 s['keep'], s['why'] = False, 'isoform_rejected'
+
+
+# ----------------------------------------------------------------------------- BUSCO markers
+
+BUSCO_COMPLETE = ('Single', 'Duplicated')
+
+
+def read_busco_candidates(path):
+    """compleasm full_table.tsv of the proteins of the four gene sets, sequence ids '<tool>|<transcript id>':
+    {(tool, transcript id): set of the BUSCOs it has complete}"""
+    out = defaultdict(set)
+    with open(path) as fh:
+        for line in fh:
+            if line.startswith('#') or not line.strip():
+                continue
+            f = line.rstrip('\n').split('\t')
+            if len(f) < 3 or f[1] not in BUSCO_COMPLETE or '|' not in f[2]:
+                continue
+            tool, tid = f[2].split('|', 1)
+            out[(tool, tid)].add(busco_key(f[0]))
+    return out
+
+
+def busco_key(b):
+    """BUSCO ids of compleasm: '1600187' in protein mode, '1600187at50557' in genome mode"""
+    return b.split('at', 1)[0] if b[:1].isdigit() else b
+
+
+def read_busco_genome_models(path):
+    """the gene models of busco_genome_models.py (GFF3, busco=<id> on the mRNA): structures as in main()"""
+    tx = read_annotation(path, 'busco_genome')
+    busco = {}
+    with open(path) as fh:
+        for line in fh:
+            f = line.rstrip('\n').split('\t')
+            if len(f) >= 9 and f[2] == 'mRNA':
+                a = parse_attrs_gff3(f[8])
+                busco[a.get('ID')] = a.get('busco', '')
+    models = []
+    for tid, t in tx.items():
+        t = normalise(t)
+        if t is None:
+            continue
+        models.append((t, busco_key(busco.get(tid, ''))))
+    return models
+
+
+def drop_busco_genome(by_cl):
+    """remove the gene models that busco_enforce added from the loci (before a new selection)"""
+    for cid in list(by_cl):
+        if any(s.get('busco_genome') for s in by_cl[cid]):
+            by_cl[cid] = [s for s in by_cl[cid] if not s.get('busco_genome')]
+            if not by_cl[cid]:
+                del by_cl[cid]
+
+
+def _gene_of(s, split):
+    return (s['cluster'], s.get('sub', 0) if split else 0)
+
+
+def _new_sub(by_cl, cid):
+    subs = [s.get('sub', 0) for s in by_cl.get(cid, []) if s['keep']]
+    return max(subs) + 1 if subs else 0
+
+
+def genome_model_struct(t, b, cid):
+    """a structure for a gene model of busco_genome_models.py, with the fields of the report and the writers"""
+    s = {'contig': t['contig'], 'strand': t['strand'], 'segs': t['segs'], 'cds_len': t['cds_len'],
+         'tools': {'busco_genome'}, 'members': [t], 'rep': t, 'cluster': cid, 'tier': 0, 'tier_base': 0,
+         'score': 0.0, 'adj': '', 'n_introns': len(t['segs']) - 1, 'rna_introns': '', 'rna_frac': '',
+         'rna_min_mult': '', 'rna_cov': None, 'tool_intron_frac': '', 'novel_introns': '', 'novel_rna_frac': '',
+         'chain_support': '', 'chain_n': '', 'p_clf': '', 'keep': False, 'why': 'busco_genome_unused',
+         'rank': 0, 'busco': {b}, 'busco_genome': True, '_ix': None}
+    for c in PROT_COLS:
+        s[c] = ''
+    return s
+
+
+def busco_enforce(S, by_cl, busco_of, genome_models, split, iso_ok, rank_key):
+    """Every BUSCO marker that a candidate gene model has complete stays complete in the selection, and a BUSCO
+    that no candidate has complete gets the gene model of its genome alignment (busco_genome_models.py), if
+    there is a valid one.
+
+    busco_of: {structure index: set of BUSCOs it has complete} (from --busco-candidates). For a BUSCO without a
+    kept complete structure, the complete candidates are tried: a candidate whose CDS overlaps a kept gene that
+    has another BUSCO complete is not taken (it would replace a complete marker gene); of the others the one
+    that overlaps at most one kept gene is preferred, then the best ranked (rank_key: P of the classifier, or
+    the tier-rule score). It becomes the primary transcript: of the kept gene it overlaps (whose transcripts stay
+    if iso_ok, else they are dropped: 'replaced_busco'), as a gene of its own where it overlaps none, or in place
+    of the kept genes it overlaps where these are several (the gene finders split the marker gene;
+    'replaced_busco'). Reason 'primary_busco'.
+    genome_models: [(structure, busco)] from read_busco_genome_models; one for a BUSCO still without a complete
+    kept structure is added the same way (reason 'primary_busco_genome'), as a new locus or in the locus of the
+    one kept gene it overlaps. split: the locus split of the selection (genes are (cluster, sub)).
+    Returns counts for the settings."""
+    drop_busco_genome(by_cl)                                     # a previous call (threshold ladder)
+    kept_busco = defaultdict(set)                                # busco -> kept structures having it complete
+    by_busco = defaultdict(list)
+    for s in S:
+        bs = busco_of.get(s['_ix'], set())
+        s['busco'] = bs
+        for b in bs:
+            by_busco[b].append(s)
+            if s['keep']:
+                kept_busco[b].add(id(s))
+    stats = {'busco_candidates': len(by_busco), 'busco_selected': len(kept_busco), 'busco_kept': 0,
+             'busco_conflict': 0, 'busco_genome_models': len(genome_models), 'busco_genome_added': 0,
+             'busco_genome_conflict': 0}
+    by_contig = defaultdict(list)                                # kept structures per (contig, strand)
+    for members in by_cl.values():
+        for s in members:
+            if s['keep']:
+                by_contig[(s['contig'], s['strand'])].append(s)
+
+    def genes_overlapping(x, same_cluster):
+        pool = (by_cl.get(x['cluster'], []) if same_cluster else by_contig[(x['contig'], x['strand'])])
+        if not split and same_cluster:
+            return {_gene_of(s, split) for s in pool if s['keep'] and s is not x}
+        return {_gene_of(s, split) for s in pool if s['keep'] and s is not x and cds_overlap(s, x)}
+
+    def gene_members(g):
+        return [s for s in by_cl.get(g[0], []) if s['keep'] and _gene_of(s, split) == g]
+
+    def conflict(G, b):
+        return any((s.get('busco') or set()) - {b} for g in G for s in gene_members(g))
+
+    def install(x, G, why):
+        if len(G) == 1:
+            g = next(iter(G))
+            old = gene_members(g)
+            x['cluster'], x['sub'] = g[0], g[1]
+            x['rank'] = min(s['rank'] for s in old) - 0.5
+            for s in old:
+                if not iso_ok(s):
+                    s['keep'], s['why'] = False, 'replaced_busco'
+        else:
+            for g in G:
+                for s in gene_members(g):
+                    s['keep'], s['why'] = False, 'replaced_busco'
+            x['sub'] = _new_sub(by_cl, x['cluster'])
+            x['rank'] = 0
+        x['keep'], x['why'] = True, why
+        if x.get('busco_genome'):
+            by_cl[x['cluster']].append(x)
+        by_contig[(x['contig'], x['strand'])].append(x)
+        for b in x['busco']:
+            kept_busco[b].add(id(x))
+
+    for b in sorted(by_busco):
+        if kept_busco.get(b):
+            continue
+        options = []
+        for x in by_busco[b]:
+            G = genes_overlapping(x, True)
+            if conflict(G, b):
+                continue
+            options.append((len(G) > 1, -rank_key(x), x['_ix'], x, G))
+        if not options:
+            stats['busco_conflict'] += 1
+            continue
+        _, _, _, x, G = min(options, key=lambda o: o[:3])
+        install(x, G, 'primary_busco')
+        stats['busco_kept'] += 1
+
+    next_cid = max(by_cl) + 1 if by_cl else 0
+    for t, b in genome_models:
+        if not b or kept_busco.get(b):
+            continue
+        x = genome_model_struct(t, b, None)
+        G = genes_overlapping(x, False)
+        if conflict(G, b):
+            stats['busco_genome_conflict'] += 1
+            continue
+        if len(G) == 1:
+            x['cluster'] = next(iter(G))[0]
+        else:
+            x['cluster'] = next_cid
+            by_cl[next_cid] = []
+            next_cid += 1
+        install(x, G, 'primary_busco_genome')
+        stats['busco_genome_added'] += 1
+    return stats
 
 
 # ----------------------------------------------------------------------------- output
@@ -1501,6 +1691,15 @@ def main():
                    help='directory of the --t-locus-ladder gene sets [ladder]')
     g.add_argument('--settings', metavar='TSV',
                    help='write the assembly statistics and the thresholds the selection used (key, value)')
+    g = ap.add_argument_group('BUSCO markers')
+    g.add_argument('--busco-candidates', metavar='TSV',
+                   help='compleasm full_table.tsv (protein mode) of the proteins of the four gene sets, sequence ids '
+                        '<tool>|<transcript id>: every BUSCO that a candidate has complete stays complete in the '
+                        'selection (reason primary_busco)')
+    g.add_argument('--busco-genome-models', metavar='GFF3',
+                   help='gene models of busco_genome_models.py (BUSCOs complete in the genome): added for the BUSCOs '
+                        'that no selected model has complete (reason primary_busco_genome)')
+    g = ap.add_argument_group('selection (continued)')
     g.add_argument('--chain-logit-full', type=float, default=CHAIN_LOGIT_FULL, metavar='W',
                    help='with --chains: add W to the log-odds of P for a structure whose CDS chain lies in one '
                         f'full-length transcript [{CHAIN_LOGIT_FULL}]')
@@ -1618,6 +1817,30 @@ def main():
     for members in by_cl.values():
         decide(members, **cfg)
 
+    def iso_ok(s):
+        """whether a kept transcript may stay an isoform next to a BUSCO model that becomes the primary"""
+        return s['p_clf'] >= t_iso if clf is not None else s['tier'] >= a.iso_min_tier
+
+    # BUSCO markers (--busco-candidates, --busco-genome-models): enforced after every selection below
+    busco_on = bool(a.busco_candidates or a.busco_genome_models)
+    busco_of, busco_models = {}, []
+    if a.busco_candidates:
+        complete = read_busco_candidates(a.busco_candidates)
+        for s in S:
+            bs = set()
+            for m in s['members']:
+                bs |= complete.get((m['tool'], m['orig_id']), set())
+            if bs:
+                busco_of[s['_ix']] = bs
+    if a.busco_genome_models:
+        busco_models = read_busco_genome_models(a.busco_genome_models)
+    if a.classifier:
+        def rank_key(s):
+            return s['p_clf']
+    else:
+        def rank_key(s):
+            return s['score']
+
     t_locus = t_iso = None
     asm = assembly_stats(a.genome) if a.genome else None
     fragmented = (asm is not None and a.fragmented_l50 is not None and a.t_locus_fragmented is not None
@@ -1635,6 +1858,7 @@ def main():
             t_rescue = max(t_locus, select_t_locus(clf, None, a.unknown_clade,
                                                    a.t_locus_fragmented if fragmented else None)[0])
         t_iso = a.t_iso if a.t_iso is not None else float(clf['t_iso'])
+
         if asm is not None:
             print(f'assembly: {asm["n_seqs"]} sequences, {asm["length"]} bp, L50 {asm["l50"]}, N50 {asm["n50"]} bp'
                   + (f'; fragmented (L50 > {a.fragmented_l50}): t_locus {t_locus}' if fragmented else ''),
@@ -1665,6 +1889,8 @@ def main():
                 for t in ladder_thresholds(t_locus, a.t_locus_ladder):
                     classifier_select(S, by_cl, p, t, t_iso, unselectable, rescuable, split=a.split_loci,
                                       t_rescue=t_rescue)
+                    if busco_on:
+                        busco_enforce(S, by_cl, busco_of, busco_models, a.split_loci, iso_ok, rank_key)
                     name = f't{t:g}.gff3'
                     genes, n_tx = write_gene_set(os.path.join(a.ladder_dir, name), by_cl, a.split_loci)
                     fh.write(f'{t:g}\t{genes}\t{n_tx}\t{name}\n')
@@ -1675,14 +1901,19 @@ def main():
     elif a.split_loci:
         for members in by_cl.values():
             split_decide(members, SPLIT_OVERLAP[a.split_loci], **cfg)
+    busco_stats = (busco_enforce(S, by_cl, busco_of, busco_models, a.split_loci, iso_ok, rank_key)
+                   if busco_on else None)
 
     gene_no, n_kept = write_gene_set(a.out, by_cl, a.split_loci)
 
     if a.report:
         with open(a.report, 'w') as rp:
-            rp.write('\t'.join(REPORT_COLS + (['p_classifier'] if clf is not None else [])) + '\n')
-            for s in S:
-                row = report_row(s) + ([round(s['p_clf'], 4)] if clf is not None else [])
+            rp.write('\t'.join(REPORT_COLS + (['p_classifier'] if clf is not None else [])
+                                + (['busco'] if busco_on else [])) + '\n')
+            genome_rows = [s for m in by_cl.values() for s in m if s.get('busco_genome')]
+            for s in S + genome_rows:
+                row = (report_row(s) + ([round(s['p_clf'], 4) if s['p_clf'] != '' else ''] if clf is not None else [])
+                       + ([','.join(sorted(s.get('busco') or ()))] if busco_on else []))
                 rp.write('\t'.join(map(str, row)) + '\n')
 
     if a.settings:
@@ -1713,6 +1944,8 @@ def main():
             rows += [('min_locus', a.min_locus)]
         if a.split_loci:
             rows += [('split_loci', a.split_loci), ('split_genes', sum(s['why'] == 'primary_split' for s in S))]
+        if busco_stats is not None:
+            rows += list(busco_stats.items())
         with open(a.settings, 'w') as fh:
             fh.write('key\tvalue\n' + ''.join(f'{k}\t{v}\n' for k, v in rows))
 
@@ -1770,6 +2003,10 @@ def main():
             if clf is not None else
             ['primary', 'isoform_tier', 'isoform_chain', 'isoform_drusilla_td2', 'isoform_rejected', 'locus_below_min']
             + (['primary_split'] if a.split_loci else []))
+    if busco_stats is not None:
+        keys += ['primary_busco', 'primary_busco_genome', 'replaced_busco']
+        why['primary_busco_genome'] = sum(s.get('busco_genome', False) and s['keep'] for m in by_cl.values() for s in m)
+        print('BUSCO markers: ' + ' '.join(f'{k}={v}' for k, v in busco_stats.items()), file=sys.stderr)
     for k in keys:
         print(f'  {k}: {why[k]}', file=sys.stderr)
 

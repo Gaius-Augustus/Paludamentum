@@ -1,6 +1,6 @@
 nextflow.enable.dsl=2
 
-include { proteinsCommand } from '../lib_nf/functions.nf'
+include { proteinsCommand; translationTable } from '../lib_nf/functions.nf'
 
 // Integrate the four gene sets (Tiberius, Vipsania, revised TD2, Drusilla)
 // with the DIAMOND tables, miniprot/miniprothint protein hints, RNA-Seq
@@ -28,6 +28,13 @@ include { proteinsCommand } from '../lib_nf/functions.nf'
 // assembly statistics and the thresholds used are written to
 // combined.settings.tsv. All other combine_genesets.py thresholds use the
 // script defaults.
+//
+// BUSCO markers (combine.busco_markers, needs qc.busco_lineage): with the
+// compleasm table of the candidates (BUSCO_CANDIDATES) every BUSCO that a
+// candidate has complete stays complete in the selection, and with the gene
+// models of BUSCO_GENOME_MODELS a BUSCO complete in the genome but in no
+// candidate is added (combine_genesets.py --busco-candidates,
+// --busco-genome-models; reasons primary_busco, primary_busco_genome).
 //
 // Inputs that may share a file name are staged apart (Nextflow refuses two
 // input files of one name): the four DIAMOND tables are all diamond.tsv, and
@@ -82,6 +89,10 @@ process COMBINE_GENESETS {
     path classifier, stageAs: 'classifier/*'
     // the genome, read only for its L50 (fragmented assemblies, frag_opts)
     path genome, stageAs: 'genome/*'
+    // BUSCO markers (combine.busco_markers): the compleasm table of the candidates (BUSCO_CANDIDATES) and the
+    // gene models of the BUSCOs complete in the genome (BUSCO_GENOME_MODELS), or the empty placeholder each
+    path busco_cands, stageAs: 'busco/candidates/*'
+    path busco_models, stageAs: 'busco/genome/*'
     val  insect
     val  min_locus
     // further classifier options as one string: --unknown-clade, --t-locus X, --t-iso Y (may be empty)
@@ -128,6 +139,10 @@ process COMBINE_GENESETS {
   if [ -s ${mp_train} ]; then prot_args="\$prot_args --miniprot-train ${mp_train}"; fi
   if [ -s ${mp_rep} ];   then prot_args="\$prot_args --miniprot-rep ${mp_rep}"; fi
   if [ -s ${hc_hints} ]; then prot_args="\$prot_args --protein-hints ${hc_hints}"; fi
+  # BUSCO markers only where there are some
+  busco_args=""
+  if [ -s ${busco_cands} ];  then busco_args="\$busco_args --busco-candidates ${busco_cands}"; fi
+  if [ -s ${busco_models} ]; then busco_args="\$busco_args --busco-genome-models ${busco_models}"; fi
   combine_genesets.py \\
       --tiberius ${tib_gff} \\
       --vipsania ${vip_gff} \\
@@ -139,7 +154,7 @@ process COMBINE_GENESETS {
       --diamond-td2      ${dia_td2} \\
       --diamond-format full \\
       --min-locus ${min_locus} ${drop} \\
-      \$prot_args \$clf_args \$rna_args \$chain_args \\
+      \$prot_args \$clf_args \$rna_args \$chain_args \$busco_args \\
       --genome ${genome} \\
       -o combined.gff3 \\
       --report combined.report.tsv \\
@@ -267,5 +282,108 @@ process LOCUS_THRESHOLD_BUSCO {
   """
   head -n 2 ladder/ladder.tsv | tail -n 1 | cut -f 1 > t_locus.txt
   touch locus_threshold_busco.tsv
+  """
+}
+
+// The BUSCO markers of the candidates (combine.busco_markers): compleasm in
+// protein mode (lineage qc.busco_lineage) on the proteins of the four gene
+// sets, every record named <tool>|<transcript id> as combine_genesets.py reads
+// it. Proteins as in PROTEIN_FROM_GFF (isoforms capped at 10 per gene, the
+// genetic code of the run), filtered for hmmsearch as for the completeness of
+// the final proteome. The empty placeholder stands for a gene set the run
+// does not have.
+process BUSCO_CANDIDATES {
+  label 'postprocess'
+  publishDir "${params.outdir}/intermediate/busco", pattern: 'busco_candidates.tsv', mode: 'copy', overwrite: true
+
+  input:
+    path tib_gff, stageAs: 'sets/tiberius/*'
+    path vip_gff, stageAs: 'sets/vipsania/*'
+    path dru_gtf, stageAs: 'sets/drusilla/*'
+    path td_gff, stageAs: 'sets/td2/*'
+    path genome
+    val  lineage
+    path cache
+
+  output:
+    path "busco_candidates.tsv", emit: tsv
+
+  script:
+  def name = lineage.tokenize('_')[0]
+  def odb  = lineage.tokenize('_')[1]
+  def translate = proteinsCommand(params, '"$capped"', genome, '"$faa"')
+  """
+  set -euo pipefail
+  : > candidates.all.faa
+  for tool in tiberius vipsania drusilla td2; do
+      for f in sets/\$tool/*; do
+          [ -s "\$f" ] || continue
+          capped=\$tool.capped
+          faa=\$tool.faa
+          cap_isoforms_per_gene.py --max 10 "\$f" > "\$capped"
+          ${translate}
+          sed "s/^>/>\$tool|/" "\$faa" >> candidates.all.faa
+      done
+  done
+  filter_proteins.py --in candidates.all.faa --out candidates.faa --max-length 100000 --strip-stop
+  if [ -s candidates.faa ]; then
+      compleasm_wrapper.py "\$(command -v ${params.tools.compleasm})" protein -p candidates.faa -o candidates \\
+          -t ${task.cpus} -l ${name} --odb ${odb} -L ${cache}/lineages
+      cp candidates/full_table.tsv busco_candidates.tsv
+      rm -rf candidates/*_hmmsearch_output
+  else
+      : > busco_candidates.tsv
+  fi
+  """
+
+  stub:
+  """
+  touch busco_candidates.tsv
+  """
+}
+
+// The BUSCO markers of the genome (combine.busco_markers with
+// combine.busco_genome_models): compleasm in genome mode (miniprot), as
+// COMPLEASM_GENOME of the completeness assessment, whose summary this run
+// also gives to POSTPROCESS (compleasm runs once on the genome);
+// busco_genome_models.py turns the best alignment of every complete BUSCO into
+// a gene model and keeps the valid ones (no frameshift, no internal stop,
+// canonical splice sites, a start and a stop codon nearby).
+process BUSCO_GENOME_MODELS {
+  label 'postprocess', 'bigmem'
+  publishDir "${params.outdir}/qc", mode:'copy', overwrite: true, pattern: 'compleasm_genome/summary.txt'
+  publishDir "${params.outdir}/intermediate/busco", mode:'copy', overwrite: true,
+             pattern: '{busco_genome_models.gff3,busco_genome_models.tsv}'
+
+  input:
+    path genome
+    val  lineage
+    path cache
+
+  output:
+    path "compleasm_genome/summary.txt", emit: summary
+    path "busco_genome_models.gff3",     emit: gff3
+    path "busco_genome_models.tsv",      emit: tsv
+    path "versions.tsv",                 emit: versions
+
+  script:
+  def name = lineage.tokenize('_')[0]
+  def odb  = lineage.tokenize('_')[1]
+  """
+  set -euo pipefail
+  compleasm_wrapper.py "\$(command -v ${params.tools.compleasm})" run -a ${genome} -o compleasm_genome -t ${task.cpus} \\
+      -l ${name} --odb ${odb} -L ${cache}/lineages
+  busco_genome_models.py --full-table compleasm_genome/${lineage}/full_table.tsv \\
+      --miniprot compleasm_genome/${lineage}/miniprot_output.gff --genome ${genome} \\
+      --translation-table ${translationTable(params)} --out busco_genome_models.gff3 --report busco_genome_models.tsv
+  # miniprot alignments and hmmsearch output are large; the summary and the models are kept
+  rm -rf compleasm_genome/*/hmmer_output compleasm_genome/*/miniprot_output.gff
+  printf 'compleasm\\t%s\\t%s\\n' "\$(${params.tools.compleasm} --version 2>&1 | awk '{print \$NF}')" "${task.container ?: 'none'}" > versions.tsv
+  """
+
+  stub:
+  """
+  mkdir -p compleasm_genome
+  touch compleasm_genome/summary.txt busco_genome_models.gff3 busco_genome_models.tsv versions.tsv
   """
 }

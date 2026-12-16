@@ -136,6 +136,8 @@ workflow POSTPROCESS {
     hints       // channel: hintsfile.gff (empty in mode abinitio)
     run_info    // value: map for the report (version, mode, evidence, genefinder, model, hc)
     busco_dir   // channel: the BUSCO lineage directory of BUSCO_CACHE (empty without qc.busco_lineage)
+    compleasm_genome // channel: compleasm_genome/summary.txt of BUSCO_GENOME_MODELS (HC_COMBINED), or null:
+                     //   then COMPLEASM_GENOME runs here
 
     main:
     // the final files have the same names in every mode: paludamentum.gff3, paludamentum.gtf, ...
@@ -173,10 +175,16 @@ workflow POSTPROCESS {
         def busco_proteins = FILTER_BUSCO_PROTEINS(longest.proteins).proteins
         def summaries = [busco_genome: empty, busco_proteins: empty, compleasm_genome: empty, compleasm_proteins: empty]
         if( doCompleasm ) {
-            def cg = COMPLEASM_GENOME(genome, lineage, busco_dir)
-            summaries.compleasm_genome   = cg.summary
+            // compleasm on the genome ran in the combine step already (BUSCO markers): its summary, and its
+            // version line came with the versions of HC_COMBINED
+            if( compleasm_genome != null ) {
+                summaries.compleasm_genome = compleasm_genome
+            } else {
+                def cg = COMPLEASM_GENOME(genome, lineage, busco_dir)
+                summaries.compleasm_genome = cg.summary
+                versions = versions.mix(cg.versions)
+            }
             summaries.compleasm_proteins = COMPLEASM_PROTEINS(busco_proteins, lineage, busco_dir).summary
-            versions = versions.mix(cg.versions)
         }
         if( doBusco ) {
             def bg = BUSCO_GENOME(genome, lineage, busco_dir)

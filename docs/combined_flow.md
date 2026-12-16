@@ -453,9 +453,68 @@ number of loci with `primary_protein_rescue`), with the DIAMOND rescue on
 also `rescue_diamond_cov`, `rescue_diamond_taxa`, `rescue_diamond_p` and
 `rescued_loci_diamond`, with the RNA-Seq rescue on also `rescue_rna_introns`,
 `rescue_rna_cov`, `rescue_rna_p` and `rescued_loci_rna`; with the tier rules `min_locus`
-instead. With the locus split (either selection) the file ends with
+instead. With the locus split (either selection) it goes on with
 `split_loci` (`cds` / `span`) and `split_genes` (the number of genes with
-`primary_split`).
+`primary_split`). With the BUSCO markers the file ends with
+`busco_candidates` (BUSCOs complete in a candidate), `busco_selected` (of
+those, complete in the selection before the markers), `busco_kept` (restored
+by the markers), `busco_conflict` (not restored: every complete candidate
+overlaps a selected gene with another BUSCO complete), `busco_genome_models`
+(valid gene models from the genome), `busco_genome_added` and
+`busco_genome_conflict`.
+
+## BUSCO markers
+
+The selection keeps the BUSCO markers that the gene sets have
+(`combine.busco_markers`, default on, needs `qc.busco_lineage`).
+BUSCO_CANDIDATES runs compleasm in protein mode on the proteins of the four
+gene sets (records `<tool>|<transcript id>`, published as
+`intermediate/busco/busco_candidates.tsv`), and `combine_genesets.py
+--busco-candidates` checks after every selection (also every gene set of
+the threshold ladder) which BUSCOs a candidate has complete but no selected
+transcript has. For each, one complete candidate becomes a primary
+transcript (`primary_busco`):
+
+- candidates that share CDS bases with a selected gene that has another
+  BUSCO complete are not taken (a fusion would replace a complete marker
+  gene); if no other candidate is left, the BUSCO counts as `busco_conflict`;
+- of the others, one that overlaps at most one selected gene is preferred,
+  then the one with the highest P (tier rules: the highest rank score);
+- it becomes the primary transcript of the selected gene it overlaps, whose
+  transcripts stay as isoforms if their P reaches `t_iso` (tier rules: the
+  isoform tier) and are otherwise dropped (`replaced_busco`); where it
+  overlaps no selected gene it is a gene of its own; where it overlaps
+  several (the gene finders split the marker gene) it replaces them.
+
+With `combine.busco_genome_models` (default on) BUSCO_GENOME_MODELS runs
+compleasm in genome mode once (its summary is the genome completeness of
+the run, `qc/compleasm_genome/summary.txt`), and `busco_genome_models.py`
+turns the best miniprot alignment of every complete BUSCO into a gene model
+(`intermediate/busco/busco_genome_models.gff3`, with the reason for every
+BUSCO in `busco_genome_models.tsv`). A model is valid without a frameshift or
+an in-frame stop codon, with introns of at least 20 nt and GT-AG, GC-AG or
+AT-AC splice sites, and with a start and a stop codon (looked for up to 100
+codons beyond the ends of the alignment where it has none).
+`combine_genesets.py --busco-genome-models` adds a valid model for a BUSCO
+that no selected transcript has complete, in the same way as a candidate
+(`primary_busco_genome`, tool `busco_genome`).
+
+The BUSCO completeness of the final annotation is then not independent of
+the selection; `busco_selected` in `combined.settings.tsv` is the count
+without the markers.
+
+Beetle run (insecta_odb12, Dec 2026, Paludamentum 0.7.1, without the
+markers): 98.97% complete in the genome, 96.3% in the four gene sets
+together, 91.2% in the final annotation. The selection had lost 159 BUSCOs
+that a candidate had complete: in 98 a shorter model of the locus was primary
+and the complete one (93 times Vipsania alone, P median 0.03) was rejected as
+an isoform, in 58 the locus stayed below the threshold, 3 were lone
+single-exon Tiberius models. Of the 95 BUSCOs complete in the genome but in
+no candidate, 82 had a frameshift in the alignment (assembly errors), 5 gave
+valid models. Rerun of the combine step on the same gene sets and intron
+hints (without the DIAMOND tables of the run): 86.7% complete without the
+markers, 96.2% with them (291 BUSCOs restored, 4 conflicts, 5 genome models),
+12,784 instead of 12,793 genes.
 
 ## Clade table
 

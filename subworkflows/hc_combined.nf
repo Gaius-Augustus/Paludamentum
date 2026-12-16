@@ -31,6 +31,16 @@ nextflow.enable.dsl=2
 //     params.combine.classifier = false switches back to the tier rules.
 //     For Insecta / Lepidoptera clades, --drop-lone-single-exon tiberius
 //     is added in both modes.
+//     BUSCO markers (combine.busco_markers, with qc.busco_lineage; default
+//     on): compleasm on the proteins of the four gene sets; every BUSCO that
+//     a candidate has complete stays complete in the selection (the complete
+//     candidate becomes the primary transcript, also of a locus below the
+//     locus threshold). With combine.busco_genome_models the valid gene
+//     models of the BUSCOs complete in the genome (compleasm genome mode,
+//     the miniprot alignment without frameshift or internal stop) are added
+//     where no candidate has the BUSCO complete. In the beetle run of Dec
+//     2026 the selection lost 159 BUSCOs that a candidate had complete
+//     (91.2% complete against 96.3% in the four gene sets together).
 //
 // Without transcript evidence (transcripts = false, mode proteins) steps 2
 // and 4 are skipped: the candidates are the Tiberius and Vipsania gene sets
@@ -91,9 +101,10 @@ include { DIAMOND_MAKEDB;
           DIAMOND_BLASTP_FULL as DIAMOND_TD2; DIAMOND_BLASTP_FULL as DIAMOND_DRU } from '../modules/diamond.nf'
 include { BAM2COV } from '../modules/rnacov.nf'
 include { COMBINE_GENESETS; COMBINE_GENESETS as COMBINE_GENESETS_LADDER; LOCUS_THRESHOLD_INTRONS;
-          LOCUS_THRESHOLD_BUSCO } from '../modules/combine.nf'
-include { EMPTY_FILE as NO_CLASSIFIER; EMPTY_FILE as NO_EVIDENCE } from '../modules/util.nf'
-include { hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitOpts; tLocusAuto; tiberiusModelValue; drusillaSetting; truthy } from '../lib_nf/functions.nf'
+          LOCUS_THRESHOLD_BUSCO; BUSCO_CANDIDATES; BUSCO_GENOME_MODELS } from '../modules/combine.nf'
+include { EMPTY_FILE as NO_CLASSIFIER; EMPTY_FILE as NO_EVIDENCE; EMPTY_FILE as NO_BUSCO } from '../modules/util.nf'
+include { hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitOpts; tLocusAuto; tiberiusModelValue; drusillaSetting; truthy;
+          buscoMarkers; buscoGenomeModels } from '../lib_nf/functions.nf'
 
 workflow HC_COMBINED {
 
@@ -277,6 +288,20 @@ workflow HC_COMBINED {
     def split_opts = splitOpts(params_map, true)
     def sel_opts = [frag_opts, rescue_opts, split_opts].findAll().join(' ')
 
+    // BUSCO markers (combine.busco_markers, needs qc.busco_lineage): compleasm on the proteins of the four gene
+    // sets (BUSCO_CANDIDATES); every BUSCO that a candidate has complete stays complete in the selection. With
+    // combine.busco_genome_models also compleasm on the genome (BUSCO_GENOME_MODELS, whose summary POSTPROCESS
+    // reuses): the valid gene models of the BUSCOs complete in the genome but in no candidate are added.
+    def markers = busco_lineage && buscoMarkers(params_map)
+    def genome_models = markers && buscoGenomeModels(params_map)
+    def no_busco = (!markers || !genome_models) ? NO_BUSCO() : null
+    def busco_cands = markers ?
+        BUSCO_CANDIDATES(tib_gff, vip_gff_ch, dru_gtf, td2_gff3, CH_GENOME, busco_lineage, busco_dir).tsv : no_busco
+    def bgm = genome_models ? BUSCO_GENOME_MODELS(CH_GENOME, busco_lineage, busco_dir) : null
+    def busco_models = genome_models ? bgm.gff3 : no_busco
+    if( !busco_lineage && truthy(params_map.combine?.busco_markers) )
+        log.info "combine.busco_markers is off without a BUSCO lineage (qc.busco_lineage)."
+
     // locus threshold from the threshold ladder (combine.t_locus_auto): needs the classifier; chosen by the
     // intron hints where the run has RNA-Seq / Iso-Seq or protein evidence, else (ab initio combination) by
     // BUSCO, which needs a BUSCO lineage; an explicit combine.t_locus wins; off in mixed mode unless
@@ -304,7 +329,7 @@ workflow HC_COMBINED {
             intron_hints, cov_bg, chains,
             dia_tib, dia_vip, dia_dru, dia_td2,
             prot_train_gff, miniprot_scored, prot_hc_hints,
-            classifier, CH_GENOME, insect, min_locus, clf_opts,
+            classifier, CH_GENOME, busco_cands, busco_models, insect, min_locus, clf_opts,
             "${sel_opts} --t-locus-ladder ${ladder} --ladder-dir ladder".trim(), '/locus_threshold')
         def source = byIntrons ? 'introns' : 'busco'
         def chosen = byIntrons ?
@@ -318,19 +343,22 @@ workflow HC_COMBINED {
             intron_hints, cov_bg, chains,
             dia_tib, dia_vip, dia_dru, dia_td2,
             prot_train_gff, miniprot_scored, prot_hc_hints,
-            classifier, CH_GENOME, insect, min_locus, auto_opts, sel_opts, '')
+            classifier, CH_GENOME, busco_cands, busco_models, insect, min_locus, auto_opts, sel_opts, '')
     } else {
         combined = COMBINE_GENESETS(
             tib_gff, vip_gff_ch, dru_gtf, td2_gff3,
             intron_hints, cov_bg, chains,
             dia_tib, dia_vip, dia_dru, dia_td2,
             prot_train_gff, miniprot_scored, prot_hc_hints,
-            classifier, CH_GENOME, insect, min_locus, clf_opts, sel_opts, '')
+            classifier, CH_GENOME, busco_cands, busco_models, insect, min_locus, clf_opts, sel_opts, '')
     }
 
     emit:
     gff      = combined.gff3
     report   = combined.report
     chunks   = vip_chunks            // for cmscan in POSTPROCESS (empty when Vipsania ran in main.nf)
-    versions = vip_versions
+    versions = genome_models ? vip_versions.mix(bgm.versions) : vip_versions
+    // the compleasm summary of the genome (BUSCO_GENOME_MODELS), for the completeness assessment of
+    // POSTPROCESS; empty without combine.busco_genome_models (main.nf then passes null)
+    compleasm_genome = genome_models ? bgm.summary : channel.empty()
 }

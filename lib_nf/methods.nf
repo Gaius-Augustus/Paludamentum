@@ -472,6 +472,7 @@ def methodsHighConfidence(Map ctx, Map run) {
              (rnaEvidence ? 'RNA, protein' : 'protein') + ' and DIAMOND features, and kept each locus whose best ' +
              "model reached a tier of ${numText(run.minLocus)}${dropFlag}" + splitText(run) +
              (insect ? '; single-exon Tiberius-only models were demoted on insect runs. ' : '. ')) +
+         (run.buscoMarkers ? buscoMarkersText(ctx, run, sets.replaceFirst(/^The /, 'the ')) + ' ' : '') +
          'The result is the final annotation (no separate merge with the *ab initio* predictions is needed, ' +
          'because they already enter the integration).'
     s << stopCheck
@@ -493,7 +494,8 @@ def methodsAbInitioCombined(Map ctx, Map run) {
                (insect ? '; single-exon Tiberius-only models were never selected (insect run, ' +
                          '`--drop-lone-single-exon tiberius`)' : '') + '.' :
                'tiered from their supporting tool set; each locus whose best model reached a tier of ' +
-               "${numText(run.minLocus)}${flag} was kept" + splitText(run) + '.')
+               "${numText(run.minLocus)}${flag} was kept" + splitText(run) + '.') +
+           (run.buscoMarkers ? ' ' + buscoMarkersText(ctx, run, 'the two *ab initio* gene sets') : '')
 }
 
 // The locus threshold from the threshold ladder (combine.t_locus_auto; run.clfTLocusLadder: the lower
@@ -514,6 +516,30 @@ def buscoThresholdText(Map run) {
         'the RNA-Seq intron hints with at least two reads and the protein intron hints of the run ' +
         '(`qc/locus_threshold.tsv` gives the intron recall, precision and F1 of each gene set and the threshold ' +
         'of this run)'
+}
+
+// The BUSCO markers of the combine step (combine.busco_markers, combine.busco_genome_models; run.buscoMarkers,
+// run.buscoGenomeModels) as sentences after the selection, '' when they are off.
+def buscoMarkersText(Map ctx, Map run, String sets) {
+    if( !run.buscoMarkers ) return ''
+    def iso = run.classifier ? "if their probability reached ${run.clfTIso}" : 'if their tier reached the isoform tier'
+    def s = "BUSCO markers were kept in the selection: compleasm ${cite(ctx, ['compleasm'])} in protein mode " +
+            "(lineage ${run.buscoLineage}) was run on the proteins of ${sets}, and for every BUSCO that one of their " +
+            'models had complete but no selected model had, a complete model became the primary transcript ' +
+            '(preferring one that overlapped at most one selected gene, then the ' +
+            (run.classifier ? 'most probable' : 'best-ranked') + ' one): of the selected gene it overlapped, whose ' +
+            "transcripts were kept as isoforms ${iso}, as a gene of its own, or in place of the several genes it " +
+            'spanned; a model that overlapped a selected gene complete for another BUSCO was not taken.'
+    if( run.buscoGenomeModels )
+        s += ' BUSCOs complete in the genome (compleasm in genome mode, with miniprot ' + cite(ctx, ['miniprot']) +
+             ') but in none of these models were added as genes from their best alignment if it had no frameshift ' +
+             'and no in-frame stop codon, introns of at least 20 nt with GT-AG, GC-AG or AT-AC splice sites, and a ' +
+             'start and a stop codon, searched up to 100 codons beyond the alignment ends where it had none, unless it ' +
+             'overlapped a selected gene complete for another BUSCO (`intermediate/busco/busco_genome_models.tsv` gives ' +
+             'every complete BUSCO of the genome and why its model was or was not valid).'
+    s += ' The BUSCO completeness of the final annotation is therefore not independent of these markers ' +
+         '(`intermediate/combined.settings.tsv` gives how many BUSCOs the selection had kept and how many were added).'
+    return s
 }
 
 // The locus split (combine.split_loci, run.clfSplitLoci 'cds' / 'span' / null) as a clause of the selection

@@ -232,6 +232,8 @@ vipsania:
 #   t_locus_rule: precision      # precision: the lowest threshold whose intron precision is at most ...
 #   t_locus_precision_drop: 0.5  # ... this many points below that at the run's threshold; f1: the highest intron F1
 #   t_locus_busco_tolerance: 1.0 # ab initio combination (no intron hints, needs qc.busco_lineage): BUSCO tolerance
+#   busco_markers: true          # needs qc.busco_lineage: every BUSCO that a candidate model has complete stays complete in the selection
+#   busco_genome_models: true    # ... and valid gene models of the BUSCOs complete in the genome (compleasm genome mode) are added where no candidate has them
 #   min_locus: 4                # tier rules: keep a locus if its best model reaches this tier (default 4)
 
 # ------------------------------------------------------------

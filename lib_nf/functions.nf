@@ -359,6 +359,21 @@ def rescueOpts(Map p, boolean applies) {
     return opts.join(' ')
 }
 
+// BUSCO markers in the combine step (combine.busco_markers, default true): a
+// BUSCO that a candidate gene model has complete stays complete in the
+// selection. Needs a BUSCO lineage (qc.busco_lineage); off without one.
+def buscoMarkers(Map p) {
+    def lineage = p.qc?.busco_lineage?.toString()?.trim()
+    return lineage && truthy(p.combine?.busco_markers)
+}
+
+// ... and the gene models of the BUSCOs complete in the genome but in no
+// candidate are added (combine.busco_genome_models, default true; only with
+// the BUSCO markers).
+def buscoGenomeModels(Map p) {
+    return buscoMarkers(p) && truthy(p.combine?.busco_genome_models)
+}
+
 // The locus split of combine_genesets.py: 'cds' or 'span' (combine.split_loci),
 // or null when it is off: combine.split_loci null / false, or applies = false.
 // It applies in every mode, with the classifier and with the tier rules.

@@ -3,7 +3,7 @@ nextflow.enable.dsl=2
 include { CONCAT_HINTS; EMPTY_FILE } from './modules/util.nf'
 include { PROTEIN_FROM_GFF } from './modules/genefinder.nf'
 include { MERGE_BAMS as MERGE_BAMS_ALL } from './modules/rnaseq.nf'
-include { translationTable; checkAlignerParams; minimap2MaxIntron; minAlignmentRate; inferMode; normalizeMode; resolveGenefinder; genefinderEnabled; asList; gtfFiles; varusInputs; hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitValue; tLocusAuto; truthy } from './lib_nf/functions.nf'
+include { translationTable; checkAlignerParams; minimap2MaxIntron; minAlignmentRate; inferMode; normalizeMode; resolveGenefinder; genefinderEnabled; asList; gtfFiles; varusInputs; hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitValue; tLocusAuto; truthy; buscoMarkers; buscoGenomeModels } from './lib_nf/functions.nf'
 include { citationsText } from './lib_nf/citations.nf'
 include { methodsText } from './lib_nf/methods.nf'
 
@@ -122,7 +122,7 @@ workflow {
     // combine.t_locus_auto without intron hints)
     def BUSCO_LINEAGE = buscoLineage(params.qc?.busco_lineage)
     def busco_dir = (BUSCO_LINEAGE && (truthy(params.qc?.compleasm) || truthy(params.qc?.busco) ||
-                                       truthy(params.combine?.t_locus_auto))) ?
+                                       truthy(params.combine?.t_locus_auto) || buscoMarkers(params))) ?
         BUSCO_CACHE(BUSCO_LINEAGE).dir : nextflow.Channel.empty()
     if( TABLE != 1 ) {
       log.info "Translation table: ${TABLE} (TD2 -G, Drusilla frame recoding, miniprot -T, Vipsania trained on the genome)"
@@ -320,6 +320,8 @@ workflow {
         sanityFilter: truthy(params.postprocess?.sanity_filter), utr: truthy(params.postprocess?.utr),
         maxUtrExtension: params.postprocess?.max_utr_extension,
         buscoLineage: buscoLineage(params.qc?.busco_lineage),
+        // the BUSCO markers of the combine step (HC_COMBINED runs only: not in mode abinitio with one gene finder)
+        buscoMarkers: buscoMarkers(params), buscoGenomeModels: buscoGenomeModels(params),
         geneSupport: truthy(params.qc?.gene_support), statistics: truthy(params.qc?.statistics),
         trnascanHighConfidence: truthy(params.ncrna?.trnascan_high_confidence),
         fantasiaMinScore: params.fantasia?.min_score,
@@ -409,6 +411,9 @@ workflow {
     def genome_chunks = nextflow.Channel.empty()   // genome chunks of the gene finder (cmscan)
     def genefinder_versions = nextflow.Channel.empty()   // version line of the gene finder
     def post_prefix = null                     // gene finder of the run for the report: tiberius, vipsania or combined
+    // the compleasm summary of the genome when HC_COMBINED ran compleasm on it (combine.busco_genome_models):
+    // POSTPROCESS then does not run it again; null otherwise
+    def compleasm_genome = null
 
     if( abBoth ) {
       // Ab initio combination: both gene finders given and no evidence. Both
@@ -427,6 +432,7 @@ workflow {
           BUSCO_LINEAGE, busco_dir, empty_file, false
       )
       final_gff = hc.gff
+      compleasm_genome = buscoGenomeModels(params) ? hc.compleasm_genome : null
       genome_chunks = tib.chunks
       genefinder_versions = tib.versions.mix(hc.versions)
       post_prefix = 'combined'
@@ -458,6 +464,7 @@ workflow {
           BUSCO_LINEAGE, busco_dir, pe.prot_hints, MODE == 'mixed'
       )
       final_gff = hc.gff
+      compleasm_genome = buscoGenomeModels(params) ? hc.compleasm_genome : null
       genome_chunks = tib.chunks
       genefinder_versions = tib.versions.mix(hc.versions)
       post_prefix = 'combined'
@@ -589,6 +596,7 @@ workflow {
       )
 
       final_gff = hc.gff
+      compleasm_genome = buscoGenomeModels(params) ? hc.compleasm_genome : null
       genome_chunks = ab.chunks
       // with the version line of rustar-aligner when it aligned the reads
       genefinder_versions = ab.versions.mix(hc.versions, re.versions)
@@ -641,6 +649,6 @@ workflow {
           hc: combinedMode ? 'combined' : null,
       ]
       POSTPROCESS(final_gff, inp.genome, genome_chunks, post_prefix, genefinder_versions, MODE,
-                  asm_short, asm_long, hints, runInfo, busco_dir)
+                  asm_short, asm_long, hints, runInfo, busco_dir, compleasm_genome)
     }
 }
