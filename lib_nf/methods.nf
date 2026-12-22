@@ -49,7 +49,29 @@ def bpText(value) {
 
 // A number as written in the params (0.5, 3, 1e-5)
 def numText(value) {
-    return value == null ? '' : value.toString()
+    if( value == null ) return ''
+    // 80.0 (a float threshold) as 80
+    if( value instanceof Number && !(value instanceof Integer || value instanceof Long) && value == Math.floor(value as double) )
+        return ((value as double) as long).toString()
+    return value.toString()
+}
+
+// ' with introns from 20 bp (`--min-intronlen 20`) and of at most 20,000 bp
+// (`--max-intronlen 20000`)': the intron lengths of an aligner, either bound
+// may be null; '' without both
+def intronRange(minIntron, maxIntron, String minOption, String maxOption) {
+    def parts = [minIntron ? "from ${minIntron} bp (`${minOption}${minIntron}`)" : null,
+                 maxIntron ? "of at most ${bpText(maxIntron)} (`${maxOption}${maxIntron}`)" : null]
+    return parts.any() ? ' with introns ' + joinAnd(parts) : ''
+}
+
+// ' (introns from 15 bp instead of 32 bp, `--minintronlen=15`, and of at most
+// 20,000 bp, `--maxintronlen=20000`)': the intron lengths of bam2hints, either
+// bound may be null; '' without both
+def hintIntronRange(minIntron, maxIntron) {
+    def low = minIntron ? "from ${minIntron} bp instead of 32 bp, `--minintronlen=${minIntron}`" : null
+    def high = maxIntron ? "of at most ${bpText(maxIntron)}, `--maxintronlen=${maxIntron}`" : null
+    return (low || high) ? ' (introns ' + [low, high].findAll { x -> x }.join(', and ') + ')' : ''
 }
 
 def capitalized(String s) {
@@ -185,13 +207,29 @@ def methodsTranscripts(Map ctx, Map run) {
     // used before the unification.
     def oneAssembly = run.mode in ['rnaseq', 'isoseq', 'mixed']
     def aligned = []
+    // the short-read aligner (rnaseq_aligner), the shortest intron (min_intron_len) and the longest one
+    // (max_intron_len, the clade's value or 500000; minimap2 gets it below 200 kb only: isoMaxIntron)
+    def rustar = run.aligner == 'rustar'
+    def minIntron = run.minIntron
+    def maxIntron = run.maxIntron
+    def maxBp = maxIntron ? bpText(maxIntron) : null
 
     if( shortReads && run.shortFastq ) {
         def kinds = joinAnd([run.shortPaired ? 'paired-end' : null, run.shortSingle ? 'single-end' : null])
         if( run.shortSra )
             s << 'RNA-Seq runs were downloaded from the NCBI Sequence Read Archive with `prefetch` and `fasterq-dump`.'
-        s << "Short ${kinds} RNA-Seq reads were aligned to the genome with HISAT2 ${cite(ctx, ['hisat2'])}, " +
-             "and the alignments were sorted with SAMtools ${cite(ctx, ['samtools'])}."
+        if( rustar )
+            s << "Short ${kinds} RNA-Seq reads were aligned to the genome with rustar-aligner ${cite(ctx, ['rustar'])}, " +
+                 "a Rust reimplementation of STAR ${cite(ctx, ['star'])}, in two-pass mode (`--twopassMode Basic`), " +
+                 'with ' + joinAnd(['the XS strand tag on spliced reads (`--outSAMstrandField intronMotif`)',
+                                    minIntron ? "introns from ${minIntron} bp (`--alignIntronMin ${minIntron}`)" : null,
+                                    maxIntron ? "a limit of ${maxBp} for introns and for the gap between the mates of " +
+                                                "a pair (`--alignIntronMax ${maxIntron} --alignMatesGapMax ${maxIntron}`)" : null]) +
+                 "; the sorted alignment files were checked with SAMtools ${cite(ctx, ['samtools'])}."
+        else
+            s << "Short ${kinds} RNA-Seq reads were aligned to the genome with HISAT2 ${cite(ctx, ['hisat2'])}" +
+                 intronRange(minIntron, maxIntron, '--min-intronlen ', '--max-intronlen ') +
+                 ", and the alignments were sorted with SAMtools ${cite(ctx, ['samtools'])}."
         aligned << 'short-read'
     }
     if( shortReads && run.shortBam ) {
@@ -200,9 +238,13 @@ def methodsTranscripts(Map ctx, Map run) {
              ' where their header did not declare that order.'
     }
     if( shortReads && run.varusRun ) {
+        def starCited = ctx.used.contains('star')
+        def varusAligner = !rustar ? "HISAT2 ${cite(ctx, ['hisat2'])}" :
+            "rustar-aligner ${cite(ctx, ['rustar'])}" + (starCited ? '' : ", a Rust reimplementation of STAR ${cite(ctx, ['star'])},")
         s << "Short RNA-Seq reads of *${run.varusSpecies}* were sampled from the NCBI Sequence Read Archive with pyVARUS, " +
              "the successor of VARUS ${cite(ctx, ['varus'])}, which downloads batches of the runs of the species and " +
-             "aligns them to the genome with HISAT2 ${cite(ctx, ['hisat2'])} until further batches add little coverage" +
+             "aligns them to the genome with ${varusAligner} until further batches add little coverage" +
+             (minIntron || maxIntron ? ',' + intronRange(minIntron, maxIntron, '--min-intron-len ', '--max-intron-len ') : '') +
              (run.varusLogan ? "; the candidate runs were first screened with their Logan contigs ${cite(ctx, ['logan'])}" : '') +
              '. Its alignment file was used like a provided one.'
     }
@@ -210,7 +252,9 @@ def methodsTranscripts(Map ctx, Map run) {
         if( run.isoSra )
             s << 'Iso-Seq runs were downloaded from the NCBI Sequence Read Archive with `prefetch` and `fasterq-dump`.'
         s << "Iso-Seq reads were aligned to the genome with minimap2 ${cite(ctx, ['minimap2'])} " +
-             'with `-ax splice:hq -uf`, and the alignments were sorted with SAMtools' +
+             (run.isoMaxIntron ? "with `-ax splice:hq -uf -G ${run.isoMaxIntron}` (introns of at most ${bpText(run.isoMaxIntron)})" :
+                                 'with `-ax splice:hq -uf`') +
+             ', and the alignments were sorted with SAMtools' +
              (ctx.used.contains('samtools') ? '.' : " ${cite(ctx, ['samtools'])}.")
         aligned << 'Iso-Seq'
     }
@@ -219,9 +263,18 @@ def methodsTranscripts(Map ctx, Map run) {
              (ctx.used.contains('samtools') ? '' : " ${cite(ctx, ['samtools'])}") +
              ' where their header did not declare that order.'
     }
-    if( aligned )
-        s << "${capitalized(joinAnd(aligned))} libraries with an alignment rate below ${numText(run.minAlignmentRate)} % " +
+    // rustar writes no unmapped reads into its BAM: the rate of its libraries
+    // comes from its log and has its own threshold (minAlignmentRate); a
+    // threshold of 0 discards no library and gets no sentence
+    def byRustar = rustar && aligned.contains('short-read')
+    def flagstatLibs = byRustar ? aligned - ['short-read'] : aligned
+    if( byRustar && (run.minAlignmentRateRustar as float) > 0 )
+        s << "Short-read libraries of which rustar-aligner placed less than ${numText(run.minAlignmentRateRustar)} % " +
+             'of the reads on the genome (uniquely, at multiple loci or at too many loci, from its log) were discarded.'
+    if( flagstatLibs && (run.minAlignmentRate as float) > 0 ) {
+        s << "${capitalized(joinAnd(flagstatLibs))} libraries with an alignment rate below ${numText(run.minAlignmentRate)} % " +
              '(`samtools flagstat`) were discarded.'
+    }
     if( shortReads && (run.shortFastq || run.shortBam || run.varusRun) && run.strandFix )
         s << 'The library strandedness of every short-read alignment file was inferred from its spliced reads ' +
              '(read orientation against the XS strand tag of the aligner), and the XS tag was set on all reads of ' +
@@ -230,8 +283,9 @@ def methodsTranscripts(Map ctx, Map run) {
     def bams = (shortReads && (run.shortFastq || run.shortBam || run.varusRun)) || (longReads && (run.isoFastq || run.isoBam))
     if( bams )
         s << 'The alignments of all libraries of a read type were merged with SAMtools, and intron hints were ' +
-             "extracted from them with bam2hints of AUGUSTUS ${cite(ctx, ['augustus'])} and " +
-             '`filterIntronsFindStrand.pl`, which assigns the strand of an intron from its splice site dinucleotides.'
+             "extracted from them with bam2hints of AUGUSTUS ${cite(ctx, ['augustus'])}" +
+             hintIntronRange(minIntron, maxIntron) +
+             ' and `filterIntronsFindStrand.pl`, which assigns the strand of an intron from its splice site dinucleotides.'
     def varus = []
     if( shortReads && run.shortVarus ) varus << 'short reads'
     if( longReads && run.isoVarus ) varus << 'Iso-Seq reads'
@@ -390,11 +444,27 @@ def methodsHighConfidence(Map ctx, Map run) {
              (run.clfTLocusFragmented != null ?
                  " (${run.clfTLocusFragmented} on a fragmented assembly, one whose L50 exceeds " +
                  "${run.clfFragmentedL50} sequences; `intermediate/combined.settings.tsv` gives the L50 and the threshold of this run)" : '') +
+             buscoThresholdText(run) +
              ", and further models of the locus if theirs reached ${run.clfTIso}" +
              (run.clfRescueCov != null ?
                  "; a locus below the threshold was kept all the same if one of its models had at least two CDS exons, " +
                  "a best DIAMOND hit covering at least ${run.clfRescueCov} of the model and of the protein, and protein " +
                  "hints for at least ${run.clfRescueIntrons} of its introns (the most probable such model)" : '') +
+             (run.clfRescueDiamondCov != null ?
+                 "; a locus below the threshold was also kept if one of its models had a best DIAMOND hit covering at " +
+                 "least ${run.clfRescueDiamondCov} of the model and of the protein, hits in at least " +
+                 "${run.clfRescueDiamondTaxa} taxa and a probability of at least ${run.clfRescueDiamondP} " +
+                 "(the most probable such model)" +
+                 (run.clfRescueCov != null ? ', unless one of its models qualified for the protein rescue' : '') : '') +
+             (run.clfRescueRnaIntrons != null ?
+                 "; a locus below the threshold was also kept if one of its models had at least " +
+                 "${run.clfRescueRnaIntrons} introns, all supported by RNA-Seq, at least ${run.clfRescueRnaCov} of its " +
+                 "CDS covered by reads and a probability of at least ${run.clfRescueRnaP} " +
+                 "(the most probable such model)" +
+                 (run.clfRescueCov != null || run.clfRescueDiamondCov != null ?
+                     ', unless one of its models qualified for ' +
+                     joinOr([run.clfRescueCov != null ? 'the protein' : null,
+                             run.clfRescueDiamondCov != null ? 'the DIAMOND' : null]) + ' rescue' : '') : '') +
              splitText(run) +
              (insect ? '; single-exon Tiberius-only models without an identical miniprot model were never selected ' +
                        '(insect run, `--drop-lone-single-exon tiberius`)' : '') + '. ' :
@@ -417,12 +487,33 @@ def methodsAbInitioCombined(Map ctx, Map run) {
            (run.classifier ?
                'selected with its gradient-boosted tree classifier for runs without evidence, which predicts from the ' +
                'tool agreement, the structure and the locus context of a model the probability that its CDS is correct: ' +
-               "the most probable model of a locus was kept if its probability reached ${run.clfTLocus}, and further " +
+               "the most probable model of a locus was kept if its probability reached ${run.clfTLocus}" +
+               buscoThresholdText(run) + ", and further " +
                "models of the locus if theirs reached ${run.clfTIso}" + splitText(run) +
                (insect ? '; single-exon Tiberius-only models were never selected (insect run, ' +
                          '`--drop-lone-single-exon tiberius`)' : '') + '.' :
                'tiered from their supporting tool set; each locus whose best model reached a tier of ' +
                "${numText(run.minLocus)}${flag} was kept" + splitText(run) + '.')
+}
+
+// The locus threshold from the threshold ladder (combine.t_locus_auto; run.clfTLocusLadder: the lower
+// thresholds, null when it does not apply; run.clfTLocusBy: 'introns' or 'busco') as a clause after the
+// locus threshold.
+def buscoThresholdText(Map run) {
+    if( run.clfTLocusLadder == null ) return ''
+    def lower = run.clfTLocusLadder.split(',').join(', ')
+    return run.clfTLocusBy == 'busco' ?
+        " or a lower threshold (${lower}) chosen by BUSCO markers: the highest threshold whose gene set was at most " +
+        "${run.clfTLocusBuscoTolerance} points less complete (compleasm, protein mode, lineage ${run.buscoLineage}) " +
+        'than the most complete *ab initio* gene set (`qc/locus_threshold_busco.tsv` gives the completeness of each ' +
+        'gene set and the threshold of this run)' :
+        " or a lower threshold (${lower}) chosen by the intron hints: " +
+        (run.clfTLocusRule == 'f1' ? "the one whose gene set's introns had the highest F1 against " :
+             "the lowest one whose gene set's introns had a precision at most ${run.clfTLocusPrecisionDrop} points " +
+             "below that at the model's threshold, against ") +
+        'the RNA-Seq intron hints with at least two reads and the protein intron hints of the run ' +
+        '(`qc/locus_threshold.tsv` gives the intron recall, precision and F1 of each gene set and the threshold ' +
+        'of this run)'
 }
 
 // The locus split (combine.split_loci, run.clfSplitLoci 'cds' / 'span' / null) as a clause of the selection

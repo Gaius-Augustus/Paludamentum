@@ -6,7 +6,7 @@ include { MERGE_BAMS as MERGE_BAMS_ISO; BAM2HINTS as BAM2HINTS_ISO; SAMTOOLS_SOR
 include { DOWNLOAD_SRA_ISOSEQ } from '../modules/download.nf'
 include { STRINGTIE_ASSEMBLE_ISO } from '../modules/assembly.nf'
 include { VARUS_INPUT as VARUS_INPUT_ISO; MERGE_INTRON_HINTS as MERGE_INTRON_HINTS_ISO } from '../modules/varus.nf'
-include { asList; varusInputs; bamCoordinateSorted } from '../lib_nf/functions.nf'
+include { asList; varusInputs; bamCoordinateSorted; minAlignmentRate } from '../lib_nf/functions.nf'
 
 workflow ISOSEQ_EVIDENCE {
 
@@ -70,7 +70,7 @@ workflow ISOSEQ_EVIDENCE {
         // Every library below min_alignment_rate (FILTER_ALIGNMENT): no BAM,
         // and the run would end without the HC genes and without a word.
         iso_bams = lib_bams.mix(user_bams).ifEmpty {
-            error "Iso-Seq: every library was dropped, its alignment rate is below params.min_alignment_rate (${params_map.min_alignment_rate ?: 80} %); see the 'Removing' lines above."
+            error "Iso-Seq: every library was dropped, its alignment rate is below min_alignment_rate (${minAlignmentRate(params_map, false)} %); see the 'Removing' lines above."
         }
 
         iso_merged = MERGE_BAMS_ISO(iso_bams)

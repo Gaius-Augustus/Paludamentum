@@ -37,6 +37,12 @@ def references() {
         hisat2: [tool: 'HISAT2', use: 'alignment of short reads',
             ref: 'Kim D, Paggi JM, Park C, Bennett C, Salzberg SL. Graph-based genome alignment and genotyping with HISAT2 and HISAT-genotype. Nature Biotechnology. 2019;37(8):907-915.',
             doi: '10.1038/s41587-019-0201-4'],
+        rustar: [tool: 'rustar-aligner', use: 'alignment of short reads (rnaseq_aligner rustar)',
+            ref: 'Ferguson J. rustar-aligner: a Rust reimplementation of the STAR RNA-seq aligner. 2026.',
+            url: 'https://github.com/scverse/rustar-aligner'],
+        star: [tool: 'STAR', use: 'the aligner that rustar-aligner reimplements',
+            ref: 'Dobin A, Davis CA, Schlesinger F, Drenkow J, Zaleski C, Jha S, Batut P, Chaisson M, Gingeras TR. STAR: ultrafast universal RNA-seq aligner. Bioinformatics. 2013;29(1):15-21.',
+            doi: '10.1093/bioinformatics/bts635'],
         minimap2: [tool: 'minimap2', use: 'alignment of Iso-Seq reads',
             ref: 'Li H. Minimap2: pairwise alignment for nucleotide sequences. Bioinformatics. 2018;34(18):3094-3100.',
             doi: '10.1093/bioinformatics/bty191'],
@@ -179,8 +185,12 @@ def evidenceCitationKeys(Map run) {
     // whenever protein_top_species is not 0).
     if( transcripts || run.hc == 'combined' || (withProteins(run) && run.genefinder && run.proteinTopSpecies) ) keys << 'diamond'
 
-    // pyVARUS (varus.run) aligns the reads it samples with HISAT2
-    if( shortReads && (run.shortFastq || run.varusRun) ) keys << 'hisat2'
+    // the aligner of the short reads (rnaseq_aligner): of the FASTQ files and
+    // SRA runs, and of the reads that pyVARUS samples (varus.run)
+    if( shortReads && (run.shortFastq || run.varusRun) ) {
+        if( run.aligner == 'rustar' ) keys << 'rustar' << 'star'
+        else keys << 'hisat2'
+    }
     if( longReads && run.isoFastq ) keys << 'minimap2'
     def aligned = (shortReads && (run.shortFastq || run.shortBam || run.varusRun)) || (longReads && (run.isoFastq || run.isoBam))
     if( aligned ) keys << 'samtools' << 'augustus'

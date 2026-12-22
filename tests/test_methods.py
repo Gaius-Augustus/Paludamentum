@@ -105,7 +105,7 @@ def test_stub_run_combined_rnaseq(tmp_path: Path) -> None:
     assert "gradient-boosted tree classifier" in methods and "reached a tier" not in methods
     assert "if its probability reached 0.25 (0.10 on a fragmented assembly, " in methods
     assert "outside the training clades" not in methods
-    assert "further models of the locus if theirs reached 0.3" in methods
+    assert "further models of the locus if theirs reached 0.25" in methods
     # the fragmented-assembly rule of the evidence classifier with Tiberius (defaults: 100 sequences, 0.10 as printed from base.config)
     assert "(0.10 on a fragmented assembly, one whose L50 exceeds 100 sequences;" in methods
     assert "intermediate/combined.settings.tsv" in methods
@@ -113,6 +113,22 @@ def test_stub_run_combined_rnaseq(tmp_path: Path) -> None:
     assert ("a locus below the threshold was kept all the same if one of its models had at least two CDS exons, "
             "a best DIAMOND hit covering at least 0.9 of the model and of the protein, and protein hints for at "
             "least 0.5 of its introns") in methods
+    # the DIAMOND rescue (defaults of base.config: 0.8 coverage, 3 taxa, P 0.15)
+    assert ("a locus below the threshold was also kept if one of its models had a best DIAMOND hit covering at "
+            "least 0.8 of the model and of the protein, hits in at least 3 taxa and a probability of at least "
+            "0.15") in methods
+    # the RNA-Seq rescue (defaults of base.config: 2 introns, all supported, 1.0 of the CDS covered, P 0.10)
+    assert ("a locus below the threshold was also kept if one of its models had at least 2 introns, all supported "
+            "by RNA-Seq, at least 1.0 of its CDS covered by reads and a probability of at least 0.10 "
+            "(the most probable such model), unless one of its models qualified for the protein or the DIAMOND "
+            "rescue") in methods
+    assert ("0.15 (the most probable such model), unless one of its models qualified for the protein "
+            "rescue") in methods
+    # the ladder is on by default: the precision rule with 0.5 points, the lower thresholds of the default ladder
+    assert ("or a lower threshold (0.2, 0.15, 0.1, 0.05, 0.03, 0.02, 0.01) chosen by the intron hints: the lowest "
+            "one whose gene set's introns had a precision at most 0.5 points below that at the model's "
+            "threshold, against the RNA-Seq intron hints with at least two reads") in methods
+    assert "highest F1" not in methods
 
 
 def test_stub_run_combined_clade_outside_the_classifier(tmp_path: Path) -> None:
@@ -122,7 +138,7 @@ def test_stub_run_combined_clade_outside_the_classifier(tmp_path: Path) -> None:
     assert_ok(proc)
     methods = check_stub_run(tmp_path)
     assert "if its probability reached 0.3 (the threshold for clades outside the training clades" in methods
-    assert "reached 0.25" not in methods
+    assert "if its probability reached 0.25" not in methods    # the model's locus threshold (its isoform one is 0.25 too)
 
 
 def test_stub_run_combined_tiberius_mesangiospermae(tmp_path: Path) -> None:
@@ -178,15 +194,34 @@ def test_stub_run_combined_rules_and_thresholds(tmp_path: Path) -> None:
     assert_ok(proc)
     methods = check_stub_run(other)
     assert "if its probability reached 0.4," in methods
+    assert "all supported by RNA-Seq" in methods and "was also kept if one of its models had a best DIAMOND" in methods
     assert "fragmented assembly" not in methods and "combined.settings.tsv" not in methods  # t_locus overrides it
     # the rescue is independent of t_locus; switched off with combine.rescue_protein_cov = null
-    assert "kept all the same" in methods
+    assert "kept all the same" in methods and "all supported by RNA-Seq" in methods
     third = tmp_path / "r"
     third.mkdir()
     proc, _ = run_pipeline(third, {**base, "combine": {"rescue_protein_cov": None}})
     assert_ok(proc)
     methods = check_stub_run(third)
     assert "if its probability reached 0.25" in methods and "kept all the same" not in methods
+    assert "was also kept if one of its models had a best DIAMOND hit" in methods   # independent of the protein rescue
+    assert "all supported by RNA-Seq" in methods                                      # and of the RNA-Seq rescue
+    # each rescue is switched off by null; the DIAMOND and the RNA-Seq rescues by their own setting
+    fourth = tmp_path / "off"
+    fourth.mkdir()
+    proc, _ = run_pipeline(fourth, {**base, "combine": {"rescue_diamond_cov": None, "rescue_rna_introns": None}})
+    assert_ok(proc)
+    methods = check_stub_run(fourth)
+    assert "kept all the same" in methods
+    assert "was also kept" not in methods and "all supported by RNA-Seq" not in methods
+    fifth = tmp_path / "rna"
+    fifth.mkdir()
+    proc, _ = run_pipeline(fifth, {**base, "combine": {"rescue_rna_introns": 3, "rescue_rna_cov": 0.8,
+                                                      "rescue_rna_p": 0.2}})
+    assert_ok(proc)
+    methods = check_stub_run(fifth)
+    assert ("had at least 3 introns, all supported by RNA-Seq, at least 0.8 of its CDS covered by reads and a "
+            "probability of at least 0.2 (the most probable such model)") in methods
     # the locus split is on by default ('cds'); 'span' and null change the text
     assert SPLIT in methods
     for name, value, text in (("s", "span", "did not overlap with a selected gene"), ("n", None, None)):
@@ -216,8 +251,13 @@ def test_stub_run_rnaseq_without_tiberius(tmp_path: Path) -> None:
     # thresholds of the model, which also apply to clades outside the HC table (Nematoda)
     assert "if its probability reached 0.225" in methods
     assert "fragmented assembly" not in methods     # the fragmented threshold is for the classifier with Tiberius
-    assert "kept all the same" not in methods       # likewise the protein rescue
-    assert "further models of the locus if theirs reached 0.3" in methods
+    # the rescues apply with the classifier in every mode with transcripts, also without Tiberius
+    assert "a locus below the threshold was kept all the same if one of its models had at least two CDS exons" in methods
+    assert "a locus below the threshold was also kept if one of its models had a best DIAMOND hit" in methods
+    assert ("a locus below the threshold was also kept if one of its models had at least 2 introns, all supported "
+            "by RNA-Seq") in methods
+    assert "further models of the locus if theirs reached 0.25" in methods      # t_iso of the Vipsania model
+    assert "further models of the locus if theirs reached 0.3" not in methods
     # Tiberius is named only as the gene set the classifier was trained without, never as a run tool
     for phrase in ("predicted *ab initio* with Tiberius", "(Tiberius, Vipsania", "Tiberius-only", "drop-lone-single-exon"):
         assert phrase not in methods, phrase
@@ -263,9 +303,12 @@ def test_stub_run_proteins_combined(tmp_path: Path) -> None:
     for phrase in ("StringTie", "TD2", "Drusilla", "bedtools", "bam2hints", "RNA and protein features", "UTR"):
         assert phrase not in methods, phrase
     # the protein-only model's thresholds (Vertebrata has classifier_clade vertebrates: no unknown-clade threshold)
-    assert "if its probability reached 0.2," in methods
+    # the ladder (on by default) follows the model's threshold
+    assert "if its probability reached 0.2 or a lower threshold (0.2, 0.15, " in methods
+    assert "precision at most 0.5 points below that at the model's threshold" in methods
     assert "fragmented assembly" not in methods     # only the classifier with Tiberius and transcript evidence
     assert "kept all the same" not in methods
+    assert "was also kept" not in methods           # no rescue without transcripts (any kind)
     assert "further models of the locus if theirs reached 0.3" in methods
     assert SPLIT in methods                         # every mode, not only the classifier with Tiberius
     assert "outside the training clades" not in methods

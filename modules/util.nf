@@ -1,5 +1,7 @@
 nextflow.enable.dsl=2
 
+include { minAlignmentRate } from '../lib_nf/functions.nf'
+
 process CONCAT_PROTEINS {
   tag "concat_proteins"
   label 'container'
@@ -167,19 +169,37 @@ workflow FILTER_ALIGNMENT {
 
     main:
     CALC_ALIGNMENT_RATE(aln_ch)
+    kept = FILTER_BY_RATE(CALC_ALIGNMENT_RATE.out, minAlignmentRate(params, false))
 
-    CALC_ALIGNMENT_RATE.out
+    emit:
+    kept
+}
+
+// The alignment files whose rate (percent mapped, one number in the rate
+// file) reaches min_rate (minAlignmentRate in lib_nf/functions.nf); the
+// others are dropped with a message. Input: tuple(alignment file, rate file)
+// and the threshold. The rate comes from samtools flagstat
+// (CALC_ALIGNMENT_RATE), or from the aligner's own summary when its BAM holds
+// no unmapped reads (RUSTAR_MAP).
+workflow FILTER_BY_RATE {
+    take:
+    rate_ch
+    min_rate
+
+    main:
+    rate_ch
         .map { file, ratefile ->
             def pct = ratefile.text.trim().toFloat()
             tuple(file, pct)
         }
         .set { file_pct_ch }
 
-    def minRate = (params.min_alignment_rate ?: 80) as float
+    def minRate = min_rate as float
+    def setBy = params.min_alignment_rate != null ? 'params.min_alignment_rate' : 'default min_alignment_rate'
     file_pct_ch
         .filter { _file, pct -> pct < minRate }
         .view { file, pct ->
-            "Removing ${file.simpleName} (alignment ${String.format('%.2f', pct)}% < params.min_alignment_rate ${minRate})"
+            "Removing ${file.simpleName} (alignment ${String.format('%.2f', pct)}% < ${setBy} ${minRate})"
         }
 
     emit:

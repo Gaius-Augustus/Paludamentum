@@ -3,7 +3,7 @@ nextflow.enable.dsl=2
 include { CONCAT_HINTS; EMPTY_FILE } from './modules/util.nf'
 include { PROTEIN_FROM_GFF } from './modules/genefinder.nf'
 include { MERGE_BAMS as MERGE_BAMS_ALL } from './modules/rnaseq.nf'
-include { translationTable; inferMode; normalizeMode; resolveGenefinder; genefinderEnabled; asList; gtfFiles; varusInputs; hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitValue; truthy } from './lib_nf/functions.nf'
+include { translationTable; checkAlignerParams; minimap2MaxIntron; minAlignmentRate; inferMode; normalizeMode; resolveGenefinder; genefinderEnabled; asList; gtfFiles; varusInputs; hcClade; classifierUnknownClade; fragmentedOpts; rescueOpts; splitValue; tLocusAuto; truthy } from './lib_nf/functions.nf'
 include { citationsText } from './lib_nf/citations.nf'
 include { methodsText } from './lib_nf/methods.nf'
 
@@ -16,7 +16,7 @@ include { AB_INITIO } from './subworkflows/ab_initio.nf'
 include { HC_COMBINED } from './subworkflows/hc_combined.nf'
 include { STRINGTIE_ASSEMBLE_MIX; STRINGTIE_ASSEMBLE_ISO as STRINGTIE_ASSEMBLE_CHAINS; ASSEMBLY_HINTS; CONCAT_ASSEMBLIES } from './modules/assembly.nf'
 include { VARUS_INPUT as VARUS_INPUT_MIX } from './modules/varus.nf'
-include { POSTPROCESS; buscoLineage; checkPostprocessParams } from './subworkflows/postprocess.nf'
+include { POSTPROCESS; BUSCO_CACHE; buscoLineage; checkPostprocessParams } from './subworkflows/postprocess.nf'
 
 workflow {
   main:
@@ -88,6 +88,13 @@ workflow {
       log.warn "isoseq_stringtie is not used in mode '${MODE}'."
     if( hasIsoBam && !(MODE in ['isoseq', 'mixed']) )
       log.warn "isoseq_bam is not used in mode '${MODE}'."
+    // Short-read aligner, shortest and longest intron (rnaseq_aligner,
+    // min_intron_len, max_intron_len): the pipeline aligns FASTQ files and SRA
+    // runs, pyVARUS its batches
+    def alignsShort = MODE in ['rnaseq', 'mixed'] && (hasPaired || hasSingle || hasVarusRun)
+    def ALIGN = checkAlignerParams(params, alignsShort)
+    if( ALIGN.aligner != 'hisat2' && !alignsShort )
+      log.warn "rnaseq_aligner '${ALIGN.aligner}' is not used: this run aligns no short reads (FASTQ files, SRA runs or a pyVARUS run)."
     if( MODE == 'proteins' && !hasProteins )
       error "params.mode '${MODE}' needs protein evidence (proteins or odb12Partitions)."
     // species kept of a large protein database (PREPROCESS_PROTEINDB); 0 keeps it whole
@@ -110,6 +117,13 @@ workflow {
     // Tiberius, which has table-1 models only, does not run.
     def TABLE = translationTable(params)
     checkPostprocessParams(params)
+    // The BUSCO lineage (qc.busco_lineage) and its directory, downloaded once: for the completeness of the
+    // final annotation (POSTPROCESS) and for the locus threshold by marker genes (HC_COMBINED,
+    // combine.t_locus_auto without intron hints)
+    def BUSCO_LINEAGE = buscoLineage(params.qc?.busco_lineage)
+    def busco_dir = (BUSCO_LINEAGE && (truthy(params.qc?.compleasm) || truthy(params.qc?.busco) ||
+                                       truthy(params.combine?.t_locus_auto))) ?
+        BUSCO_CACHE(BUSCO_LINEAGE).dir : nextflow.Channel.empty()
     if( TABLE != 1 ) {
       log.info "Translation table: ${TABLE} (TD2 -G, Drusilla frame recoding, miniprot -T, Vipsania trained on the genome)"
       if( params.tiberius?.model_cfg )
@@ -200,6 +214,15 @@ workflow {
     def haveShortBam = MODE in ['mixed', 'rnaseq'] && (hasPaired || hasSingle || hasBAM || hasVarusRun)
     def haveLongBam  = MODE in ['mixed', 'isoseq'] && (hasIso || hasIsoBam)
     def haveReadsBam = haveShortBam || haveLongBam
+    // Longest intron of the aligners, pyVARUS and bam2hints (checkAlignerParams):
+    // max_intron_len, else the value of the clade in the HC table, else 500000
+    if( haveReadsBam ) {
+      def why = ALIGN.maxIntronSource == 'max_intron_len' ? 'max_intron_len' :
+                ALIGN.maxIntronSource == 'clade' ? "clade ${ALIGN.maxIntronClade} in the HC table" :
+                ALIGN.maxIntronClade ? "default: no max_intron_len for ${ALIGN.maxIntronClade} in the HC table" :
+                'default: no clade of a gene finder model'
+      log.info "Longest intron: ${ALIGN.maxIntron} bp (${why})"
+    }
     def asmHints = (useStringtie || useShortAsm || useLongAsm) && !haveReadsBam
     // Mixed run in which one read type came as an assembly only and the other
     // one has alignments: the intron hints of that type are those of its
@@ -276,7 +299,11 @@ workflow {
         shortPaired: hasPaired, shortSingle: hasSingle,
         shortSra: asList(params.rnaseq_sra_paired).size() > 0 || asList(params.rnaseq_sra_single).size() > 0,
         isoSra: asList(params.isoseq_sra).size() > 0,
-        minAlignmentRate: params.min_alignment_rate ?: 80,
+        minAlignmentRate: minAlignmentRate(params, false), minAlignmentRateRustar: minAlignmentRate(params, true),
+        // short-read aligner of the FASTQ files, SRA runs and the pyVARUS run, and the shortest intron
+        aligner: ALIGN.aligner, minIntron: ALIGN.minIntron,
+        // the longest intron (max_intron_len, the clade's value or 500000), and minimap2's -G (below 200 kb only)
+        maxIntron: ALIGN.maxIntron, isoMaxIntron: ALIGN.maxIntron < minimap2MaxIntron() ? ALIGN.maxIntron : null,
         // the strand fix runs on the BAMs that StringTie assembles (not with a given assembly)
         strandFix: !hasStringtie && !useShortAsm && (params.strand_fix == null || truthy(params.strand_fix)),
         // the transcript filter in front of Drusilla (off by default: Drusilla gets all transcripts)
@@ -312,12 +339,32 @@ workflow {
         clfTLocusFragmented: fragmentedOpts(params, clfModel != null && transcriptMode && runTiberius) ?
                              params.combine.t_locus_fragmented : null,
         // the protein rescue of loci below the locus threshold; null when it does not apply
-        clfRescueCov: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
+        clfRescueCov: rescueOpts(params, clfModel != null && transcriptMode) ?
                       params.combine.rescue_protein_cov : null,
-        clfRescueIntrons: rescueOpts(params, clfModel != null && transcriptMode && runTiberius) ?
+        clfRescueIntrons: rescueOpts(params, clfModel != null && transcriptMode) &&
+                          params.combine.rescue_protein_cov != null ?
                           (params.combine.rescue_protein_introns != null ? params.combine.rescue_protein_introns : 0.5) : null,
+        // the DIAMOND rescue of loci below the locus threshold (same scope); null when it does not apply
+        clfRescueDiamondCov: rescueOpts(params, clfModel != null && transcriptMode) ?
+                             params.combine.rescue_diamond_cov : null,
+        clfRescueDiamondTaxa: params.combine?.rescue_diamond_taxa != null ? params.combine.rescue_diamond_taxa : 3,
+        clfRescueDiamondP: params.combine?.rescue_diamond_p != null ? params.combine.rescue_diamond_p : 0.15,
+        // the RNA-Seq rescue of loci below the locus threshold (same scope); null when it does not apply
+        clfRescueRnaIntrons: rescueOpts(params, clfModel != null && transcriptMode) ?
+                             params.combine.rescue_rna_introns : null,
+        clfRescueRnaCov: params.combine?.rescue_rna_cov != null ? params.combine.rescue_rna_cov : 1.0,
+        clfRescueRnaP: params.combine?.rescue_rna_p != null ? params.combine.rescue_rna_p : 0.10,
         // the locus split ('cds' / 'span'); null when it does not apply
         clfSplitLoci: splitValue(params, true),
+        // the locus threshold from the threshold ladder: the lower thresholds it may choose and how it chooses
+        // ('introns', or 'busco' in the ab initio combination); null when it does not apply
+        clfTLocusLadder: (clfModel != null && tLocusAuto(params, MODE == 'mixed') && params.combine?.t_locus == null &&
+                          (transcriptMode || MODE == 'proteins' || BUSCO_LINEAGE)) ?
+                         (params.combine.t_locus_ladder ?: '0.2,0.15,0.1,0.05,0.03,0.02,0.01').toString().replaceAll(/\s+/, '') : null,
+        clfTLocusBy: (transcriptMode || MODE == 'proteins') ? 'introns' : 'busco',
+        clfTLocusRule: (params.combine?.t_locus_rule ?: 'precision').toString(),
+        clfTLocusPrecisionDrop: params.combine?.t_locus_precision_drop != null ? params.combine.t_locus_precision_drop : 0.5,
+        clfTLocusBuscoTolerance: params.combine?.t_locus_busco_tolerance != null ? params.combine.t_locus_busco_tolerance : 1.0,
     ]
     def version = workflow.manifest.version ?: 'unknown'
     file("${outdir}/citations.md").text = citationsText(run, version)
@@ -376,7 +423,8 @@ workflow {
       def hc = HC_COMBINED(
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           empty_file, empty_file, empty_file, empty_file,
-          tib.gff, empty_file, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), false
+          tib.gff, empty_file, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), false,
+          BUSCO_LINEAGE, busco_dir, empty_file, false
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -406,7 +454,8 @@ workflow {
       def hc = HC_COMBINED(
           inp.genome, nextflow.Channel.empty(), empty_file, false, empty_file, empty_file,
           pe.proteindb, pe.scored_gff, pe.prot_traingff, pe.prot_hc_hints,
-          tib.gff, tib_prot, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), true
+          tib.gff, tib_prot, params, false, true, false, nextflow.Channel.empty(), nextflow.Channel.empty(), true,
+          BUSCO_LINEAGE, busco_dir, pe.prot_hints, MODE == 'mixed'
       )
       final_gff = hc.gff
       genome_chunks = tib.chunks
@@ -447,7 +496,7 @@ workflow {
       def asmModeLong  = (useStringtie || useLongAsm || (jointAsm && chainFiles)) ? 'none' : 'merged'
       def re = (MODE in ['mixed','rnaseq']) \
         ? RNASEQ_EVIDENCE(inp.genome, params, asmModeShort) \
-        : [hints: empty_file, asm_gtf: nextflow.Channel.empty(), bam: nextflow.Channel.empty()]
+        : [hints: empty_file, asm_gtf: nextflow.Channel.empty(), bam: nextflow.Channel.empty(), versions: nextflow.Channel.empty()]
       def ie = (MODE in ['mixed','isoseq']) \
         ? ISOSEQ_EVIDENCE(inp.genome, params, asmModeLong) \
         : [hints: empty_file, asm_gtf: nextflow.Channel.empty(), bam: nextflow.Channel.empty()]
@@ -535,12 +584,14 @@ workflow {
           pe.proteindb, pe.scored_gff, pe.prot_traingff, pe.prot_hc_hints,
           runTiberius ? ab.gff : empty_file, runTiberius ? ab_prot : empty_file, params, true,
           runTiberius, !runTiberius,
-          runTiberius ? nextflow.Channel.empty() : ab.gff, runTiberius ? nextflow.Channel.empty() : ab_prot, true
+          runTiberius ? nextflow.Channel.empty() : ab.gff, runTiberius ? nextflow.Channel.empty() : ab_prot, true,
+          BUSCO_LINEAGE, busco_dir, pe.prot_hints, MODE == 'mixed'
       )
 
       final_gff = hc.gff
       genome_chunks = ab.chunks
-      genefinder_versions = ab.versions.mix(hc.versions)
+      // with the version line of rustar-aligner when it aligned the reads
+      genefinder_versions = ab.versions.mix(hc.versions, re.versions)
       post_prefix = 'combined'
 
       // UTRs: use the one StringTie assembly as asm_short (same as today's
@@ -590,6 +641,6 @@ workflow {
           hc: combinedMode ? 'combined' : null,
       ]
       POSTPROCESS(final_gff, inp.genome, genome_chunks, post_prefix, genefinder_versions, MODE,
-                  asm_short, asm_long, hints, runInfo)
+                  asm_short, asm_long, hints, runInfo, busco_dir)
     }
 }

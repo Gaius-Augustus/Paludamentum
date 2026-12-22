@@ -1,15 +1,15 @@
 nextflow.enable.dsl=2
 
-include { HISAT2_BUILD; HISAT2_MAP_SINGLE; HISAT2_MAP_PAIRED; SAMTOOLS_SORT; STRAND_FIX_BAM;
+include { HISAT2_BUILD; HISAT2_MAP_SINGLE; HISAT2_MAP_PAIRED; RUSTAR_INDEX; RUSTAR_MAP; SAMTOOLS_SORT; STRAND_FIX_BAM;
           MERGE_BAMS as MERGE_BAMS_RNA;
           BAM2HINTS as BAM2HINTS_RNA } from '../modules/rnaseq.nf'
 
-include { FILTER_ALIGNMENT as FILTER_PE; FILTER_ALIGNMENT as FILTER_SE } from '../modules/util.nf'
+include { FILTER_ALIGNMENT as FILTER_PE; FILTER_ALIGNMENT as FILTER_SE; FILTER_BY_RATE as FILTER_RUSTAR } from '../modules/util.nf'
 include { DOWNLOAD_SRA_PAIRED; DOWNLOAD_SRA_SINGLE } from '../modules/download.nf'
 include { STRINGTIE_ASSEMBLE_RNA } from '../modules/assembly.nf'
 include { EMPTY_FILE } from '../modules/util.nf'
 include { VARUS_INPUT as VARUS_INPUT_RNA; MERGE_INTRON_HINTS as MERGE_INTRON_HINTS_RNA; RUN_PYVARUS } from '../modules/varus.nf'
-include { asList; varusInputs; bamCoordinateSorted; truthy } from '../lib_nf/functions.nf'
+include { asList; varusInputs; bamCoordinateSorted; truthy; rnaseqAligner; minAlignmentRate } from '../lib_nf/functions.nf'
 
 // Library name of a read file: the file name without the FASTQ suffixes and
 // without a trailing read-pair marker (_1, _R1, .1). Two libraries with the same
@@ -53,6 +53,10 @@ workflow RNASEQ_EVIDENCE {
     def hints_out    = empty_file
     def asm_gtf_out  = channel.empty()
     def bam_out      = channel.empty()
+    def versions_out = channel.empty()
+    // params.rnaseq_aligner: HISAT2 (default) or rustar for the FASTQ files
+    // and SRA runs (RUN_PYVARUS reads the parameter itself)
+    def useRustar = rnaseqAligner(params_map) == 'rustar'
 
     if( DO_READS ) {
 
@@ -137,28 +141,37 @@ Got: ${pe?.getClass()?.simpleName} -> ${pe}"""
         } else CH_SINGLE = CH_SINGLE_LOCAL
     }
 
-    if ( DO_SE || DO_PE) {
-        index = HISAT2_BUILD(CH_GENOME)
-    }
-
-    // HISAT2 BAMs (one library each) and the user BAMs (rnaseq_bam)
+    // BAMs of the aligner (one library each) and the user BAMs (rnaseq_bam)
     lib_bams  = channel.empty()
     user_bams = channel.empty()
 
-    if( DO_SE ) {
-        map_se = HISAT2_MAP_SINGLE(index.idxdir, CH_SINGLE)
-        FILTER_SE(map_se.bam)
-        lib_bams = lib_bams.mix(FILTER_SE.out)
+    if( (DO_SE || DO_PE) && useRustar ) {
+        // rustar: one index, one task per library (single-end: the file name
+        // without .fastq/.fq/.gz, as the BAM of HISAT2_MAP_SINGLE); the
+        // alignment rate comes from rustar's Log.final.out, with its own
+        // default threshold (minAlignmentRate)
+        def rustar_index = RUSTAR_INDEX(CH_GENOME)
+        versions_out = rustar_index.versions
+        def libraries = (DO_PE ? CH_PAIRED : channel.empty()).mix(CH_SINGLE.map { f -> tuple(f.simpleName, f) })
+        lib_bams = FILTER_RUSTAR(RUSTAR_MAP(rustar_index.idxdir, libraries).bam_rate, minAlignmentRate(params_map, true))
+    } else if( DO_SE || DO_PE ) {
+        index = HISAT2_BUILD(CH_GENOME)
+
+        if( DO_SE ) {
+            map_se = HISAT2_MAP_SINGLE(index.idxdir, CH_SINGLE)
+            FILTER_SE(map_se.bam)
+            lib_bams = lib_bams.mix(FILTER_SE.out)
+        }
+
+        if( DO_PE ) {
+            map_pe = HISAT2_MAP_PAIRED(index.idxdir, CH_PAIRED)
+            FILTER_PE(map_pe.bam)
+            lib_bams = lib_bams.mix(FILTER_PE.out)
+        }
     }
 
-    if( DO_PE ) {
-        map_pe = HISAT2_MAP_PAIRED(index.idxdir, CH_PAIRED)
-        FILTER_PE(map_pe.bam)
-        lib_bams = lib_bams.mix(FILTER_PE.out)
-    }
-
-    // Merging, bam2hints and StringTie need coordinate-sorted BAMs; HISAT2
-    // sorts its BAMs, a user BAM is sorted unless its header says SO:coordinate
+    // Merging, bam2hints and StringTie need coordinate-sorted BAMs; HISAT2 and
+    // rustar sort their BAMs, a user BAM is sorted unless its header says SO:coordinate
     if( DO_BAM ) {
         def given = channel.fromList(asList(params_map.rnaseq_bam)).map { f -> file(f) }
             .branch { f ->
@@ -174,7 +187,7 @@ Got: ${pe?.getClass()?.simpleName} -> ${pe}"""
     }
 
     // Library strandedness recovered in every BAM before merging and StringTie
-    // (params.strand_fix, default on): a HISAT2 BAM is one library ('none'); a
+    // (params.strand_fix, default on): a HISAT2 or rustar BAM is one library ('none'); a
     // user BAM may pool runs (VARUS), which drusilla strand-fix-bam tells apart
     // by their read names (params.strand_fix_run_regex, null = its default).
     // Also for the BAM that stringtie --mix assembles ('bam'). Not with a
@@ -191,7 +204,7 @@ Got: ${pe?.getClass()?.simpleName} -> ${pe}"""
     // Every library below min_alignment_rate (FILTER_ALIGNMENT): no BAM, and
     // the run would end without the HC genes and without a word.
     rnaseq_bams = rnaseq_bams.ifEmpty {
-        error "RNA-Seq: every library was dropped, its alignment rate is below params.min_alignment_rate (${params_map.min_alignment_rate ?: 80} %); see the 'Removing' lines above."
+        error "RNA-Seq: every library was dropped, its alignment rate is below min_alignment_rate (${minAlignmentRate(params_map, (DO_SE || DO_PE) && useRustar)} %); see the 'Removing' lines above."
     }
     rnaseq_merged = MERGE_BAMS_RNA(rnaseq_bams)
     rnaseq_hints  = BAM2HINTS_RNA(rnaseq_merged.bam, CH_GENOME)
@@ -218,4 +231,5 @@ Got: ${pe?.getClass()?.simpleName} -> ${pe}"""
     hints    = hints_out
     asm_gtf  = asm_gtf_out
     bam      = bam_out
+    versions = versions_out   // version line of rustar-aligner (RUSTAR_INDEX), else empty
 }
