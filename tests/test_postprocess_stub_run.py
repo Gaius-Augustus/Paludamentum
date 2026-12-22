@@ -313,3 +313,55 @@ def test_ena_parameters_are_checked(ena: dict, message: str, tmp_path: Path) -> 
     proc, _ = run_pipeline(tmp_path, {**GENEFINDER["tiberius"], "ena": ena})
     assert proc.returncode != 0
     assert message in proc.stdout + proc.stderr
+
+
+def renamed_genome(tmp_path: Path, names: tuple[str, str], gz: bool = False) -> str:
+    """tests/data/tiny.fa with its two sequences renamed."""
+    text = (DATA / "tiny.fa").read_text().replace(">seq1", f">{names[0]} chromosome 1")
+    text = text.replace(">seq2", f">{names[1]}")
+    if gz:
+        import gzip
+        path = tmp_path / "genome.fa.gz"
+        path.write_bytes(gzip.compress(text.encode()))
+    else:
+        path = tmp_path / "genome.fa"
+        path.write_text(text)
+    return str(path)
+
+
+@pytest.mark.parametrize("names,gz,message", [
+    (("NC_011669.1_10", "NC_011669.1_20"), False,
+     "2 sequence name(s) of the genome cannot be read by ENA"),
+    (("NC_011669.1_10", "CP001141.1"), True, "e.g. 'NC_011669.1_10'"),
+    (("NC_011669.1", "CP001141.1"), False,
+     "1 sequence name(s) of the genome are RefSeq accessions, which ENA does not know, e.g. 'NC_011669.1'"),
+], ids=["unreadable", "unreadable-gz", "refseq"])
+def test_ena_sequence_names_are_checked_before_the_run(names, gz, message, tmp_path: Path) -> None:
+    """Without ena.seqid_map and ena.assembly_report the genome's sequence names
+    are the ENA names: names ENA cannot read and RefSeq accessions stop the run
+    before the first task, not at ENA_GFF3 after the annotation."""
+    params = {**GENEFINDER["tiberius"], "genome": renamed_genome(tmp_path, names, gz),
+              "ena": {"locus_tag_prefix": "PALUD"}}
+    proc, _ = run_pipeline(tmp_path, params)
+    assert proc.returncode != 0
+    out = proc.stdout + proc.stderr
+    assert message in out and "paludamentum ena" in out
+    trace = tmp_path / "trace.txt"
+    assert not trace.exists() or len(trace.read_text().splitlines()) <= 1
+
+
+@pytest.mark.parametrize("key", ["seqid_map", "assembly_report", None])
+def test_ena_sequence_names_with_map_report_or_without_prefix(key, tmp_path: Path) -> None:
+    """With a seqid map or an assembly report the converter translates the
+    names (and checks the sequences with genes); without a prefix nothing is
+    checked."""
+    ena = {"locus_tag_prefix": "PALUD"} if key else {}
+    if key:
+        path = tmp_path / f"{key}.txt"
+        path.write_text("NC_011669.1_10\tCP001141.1\n")
+        ena[key] = str(path)
+    params = {**GENEFINDER["tiberius"], "genome": renamed_genome(tmp_path, ("NC_011669.1_10", "NC_011669.1_20")),
+              "ena": ena}
+    proc, published = run_pipeline(tmp_path, params)
+    assert_ok(proc)
+    assert (ENA_FILES <= published) == bool(key)

@@ -483,7 +483,7 @@ into the params file.
 | `fantasia.device` | `cuda` | `cuda`, or `cpu`: the ProtT5 embeddings on the CPU, no GPU and no GPU probe (much slower; route `FANTASIA_ANNOTATE` to a CPU queue, see [postprocessing.md](postprocessing.md#go-terms-with-fantasia-lite)). |
 | `fantasia.proteins_per_task` | none | Proteins per `FANTASIA_ANNOTATE` task; the tasks run in parallel and `FANTASIA_MERGE` joins their results. None: 2000 with `fantasia.device: cpu`, all proteins in one task with `cuda`; `0`: one task. |
 | `fantasia.additional_params` | none | Appended to `fantasia_pipeline.py`. |
-| `ena.locus_tag_prefix` | none | Locus tag prefix registered with ENA; with it, `ena/paludamentum.ena.gff3` for submission as decoupled annotation (see [postprocessing.md](postprocessing.md#gff3-for-ena-submission)). |
+| `ena.locus_tag_prefix` | none | Locus tag prefix registered with ENA; with it, `ena/paludamentum.ena.gff3` for submission as decoupled annotation (see [postprocessing.md](postprocessing.md#gff3-for-ena-submission)). The sequence names of the genome are checked before the run when neither `ena.seqid_map` nor `ena.assembly_report` is given. Without it, `paludamentum ena` writes the file after the run. |
 | `ena.taxid` | none | NCBI taxonomy ID, written as `##species`. |
 | `ena.seqid_map` | none | TSV: sequence name in the genome, ENA sequence name or accession. |
 | `ena.assembly_report` | none | NCBI `GCA_*_assembly_report.txt` of the submitted assembly: GenBank accessions as sequence names, lengths checked. |

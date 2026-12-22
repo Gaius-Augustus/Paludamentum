@@ -4,10 +4,14 @@ Runs the evidence integration pipeline with one of the gene finders that are
 submodules of this repository. Inputs come from a params YAML file, from the
 command line, or both; command line values override the file. The merged
 parameters are written to ``<outdir>/params.yaml``.
+
+``paludamentum ena RESULTS ...`` writes the GFF3 for ENA from the results of
+a finished run (paludamentum/ena.py).
 """
 from __future__ import annotations
 
 import argparse
+import sys
 from typing import Sequence
 
 from . import __version__
@@ -48,7 +52,9 @@ def build_parser() -> argparse.ArgumentParser:
             "    paludamentum --nf_config slurm_generic --genome genome.fa --model_cfg angiosperms\n"
             "  abinitio, both gene finders combined (both models given, no evidence):\n"
             "    paludamentum --nf_config local --genome genome.fa --model_cfg fungi --model Fungi\n"
-            'Arguments after "--" are forwarded verbatim to Nextflow.'
+            'Arguments after "--" are forwarded verbatim to Nextflow.\n'
+            "GFF3 for ENA from the results of a finished run (e.g. once the locus tag prefix is registered):\n"
+            "    paludamentum ena results/ --locus_tag_prefix ABCD   (paludamentum ena --help)"
         ),
     )
     parser.add_argument("--version", action="version", version=f"paludamentum {__version__}")
@@ -183,7 +189,8 @@ def build_parser() -> argparse.ArgumentParser:
                            "in the params file): paludamentum_go.gff3.")
     post.add_argument("--ena_locus_tag_prefix",
                       help="Locus tag prefix registered with ENA: ena/paludamentum.ena.gff3 for submission as "
-                           "decoupled annotation (other ena.* keys in the params file).")
+                           "decoupled annotation (other ena.* keys in the params file). Without it, "
+                           "'paludamentum ena' writes the file after the run.")
     post.add_argument("--ena_taxid", help="NCBI taxonomy ID of the species, written as ##species into the ENA GFF3.")
 
     parser.add_argument("nextflow_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
@@ -191,6 +198,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["ena"]:
+        # subcommand: the ENA GFF3 from the results of a finished run
+        from .ena import main as ena_main
+        ena_main(argv[1:])
+        return
     args = build_parser().parse_args(argv)
     # params.yaml is written only after the validation passed; an unsupported
     # combination of inputs stops in merge_run_params (check_mode) with a message

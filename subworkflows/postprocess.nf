@@ -78,10 +78,50 @@ def checkPostprocessParams(params) {
             if( value != null && !(value.toString().isInteger() && (value as int) >= min) )
                 error "ena.${key}: a whole number >= ${min}, not '${value}'."
         }
+        if( !ena.seqid_map && !ena.assembly_report && params.genome )
+            checkEnaSequenceNames(file(params.genome.toString()))
     }
     else if( ena.taxid || ena.seqid_map || ena.assembly_report ) {
         log.warn "ena.taxid, ena.seqid_map or ena.assembly_report is set, but no ena.locus_tag_prefix: no ENA GFF3 is written."
     }
+}
+
+// Without ena.seqid_map and ena.assembly_report the ENA GFF3 names the
+// sequences as the genome does. ENA takes the annotation only on sequences of
+// an assembly in INSDC, under their accessions, so a name that ENA cannot
+// read, or a RefSeq accession, stops the run here and not after the
+// annotation. All sequences are checked, because the genes are not known
+// yet; bin/gff3_to_ena.py checks the sequences with genes again.
+def checkEnaSequenceNames(genome) {
+    if( !genome.exists() ) return   // INPUTS reports it
+    def unreadable = []
+    def refseq = []
+    def stream = genome.newInputStream()
+    if( genome.name.toLowerCase().endsWith('.gz') ) stream = new java.util.zip.GZIPInputStream(stream)
+    stream.withReader { reader ->
+        reader.eachLine { line ->
+            if( line.startsWith('>') ) {
+                def words = line.substring(1).trim().tokenize()
+                def name = words ? words[0] : ''
+                if( !(name ==~ /[^.\s]+(\.\d+)?/) ) unreadable << name
+                else if( name ==~ /(AC|NC|NG|NT|NW|NZ)_.*/ ) refseq << name
+            }
+        }
+    }
+    def later = "Or leave ena.locus_tag_prefix out and write the ENA GFF3 after the run with 'paludamentum ena' " +
+                "(docs/postprocessing.md, GFF3 for ENA submission)."
+    if( unreadable )
+        error "ena.locus_tag_prefix: ${unreadable.size()} sequence name(s) of the genome cannot be read by ENA " +
+              "(only letters, digits and symbols without '.', optionally followed by .<version>), e.g. " +
+              "'${unreadable.take(3).join("', '")}'. ENA takes an annotation only on the sequences of an assembly " +
+              "in INSDC, under their accessions: give ena.assembly_report (NCBI GCA_*_assembly_report.txt) or " +
+              "ena.seqid_map (genome name, INSDC accession). Sequences cut or changed after the submission " +
+              "cannot be annotated for ENA. " + later
+    if( refseq )
+        error "ena.locus_tag_prefix: ${refseq.size()} sequence name(s) of the genome are RefSeq accessions, " +
+              "which ENA does not know, e.g. '${refseq.take(3).join("', '")}': give ena.assembly_report " +
+              "(NCBI GCA_*_assembly_report.txt of the GenBank assembly; it maps them to the GenBank accessions) " +
+              "or ena.seqid_map (genome name, INSDC accession). " + later
 }
 
 // A cache directory of downloaded databases: the given path, else
