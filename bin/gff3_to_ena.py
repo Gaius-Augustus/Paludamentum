@@ -3,7 +3,8 @@
 # Copyright (c) 2025 Katharina Hoff. MIT License, see LICENSE-BRAKER4.
 # Changed for Paludamentum: translation tables 10, 15 and 30; /inference names
 # the gene finder of the source column (Tiberius, Vipsania, Drusilla) or
-# Paludamentum (source combined); ID map columns gene_id, transcript_id.
+# Paludamentum (source combined); ID map columns gene_id, transcript_id;
+# RefSeq accessions (NC_, NW_, ...) are refused as sequence names.
 """
 Write a Paludamentum (or BRAKER4) GFF3 as GFF3 for ENA decoupled annotation
 (Webin-CLI, -context annotation, ANALYSIS_TYPE DECOUPLED_ANNOTATION).
@@ -128,6 +129,9 @@ GENE_FINDERS = {"tiberius": "Tiberius", "vipsania": "Vipsania", "drusilla": "Dru
 LOCUS_TAG_PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{2,11}$")
 # gff3tools parses ##sequence-region with (?<accessionId>[^.]+)(\.\d+)?
 ENA_SEQID_RE = re.compile(r"^[^.\s]+(\.\d+)?$")
+# RefSeq accessions (NCBI only, not INSDC): ENA cannot place an annotation on
+# them; the GenBank accession of the sequence is in the assembly report
+REFSEQ_RE = re.compile(r"^(AC|NC|NG|NT|NW|NZ)_")
 SPECIES_URI = "https://www.ebi.ac.uk/ena/taxonomy/rest/tax-id/{}"
 
 GENE_TYPES = {"gene", "ncRNA_gene", "pseudogene"}
@@ -950,6 +954,12 @@ def convert(args):
                 f"sequence name '{name}' cannot be read by ENA (only letters, digits "
                 f"and symbols without '.', optionally followed by .<version>); "
                 f"give a seqid map to the ENA accessions")
+        if REFSEQ_RE.match(name):
+            raise ConversionError(
+                f"sequence name '{name}' is a RefSeq accession, which ENA does not know; "
+                f"give the NCBI assembly report of the GenBank assembly "
+                f"(GCA_*_assembly_report.txt), which maps it to the GenBank accession, "
+                f"or a seqid map to the INSDC accessions")
         ena_names[seqid] = name
     if len(set(ena_names.values())) != len(ena_names):
         raise ConversionError("two sequences map to the same ENA name")

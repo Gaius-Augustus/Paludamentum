@@ -301,8 +301,9 @@ CUDA 12.8, PyTorch 2.7.1), run by Nextflow with its own
 revision from the image and stops before ProtT5 starts if the image is older
 than FANTASIA-Lite 1.1 or `fantasia.hf_cache_dir` lacks that snapshot. The
 task runs offline (`HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`) with the cache
-as `HF_HOME` and without the `PYTHONPATH` of the host, as FANTASIA-Lite's
-own HPC launcher `scripts/fantasia-hpc`. FANTASIA-Lite 1.2 was tested by
+as `HF_HOME` and without the Python settings of the host (`PYTHONPATH` is
+the image's `/opt/fantasia/src`), as FANTASIA-Lite's own HPC launcher
+`scripts/fantasia-hpc`. FANTASIA-Lite 1.2 was tested by
 BRAKER4 on an A100 GPU and on the CPU. Give the process a suitable queue in
 your config (see
 [conf/user_hpc_template.config](../conf/user_hpc_template.config)).
@@ -394,6 +395,54 @@ DECOUPLED_ANNOTATION`; format: https://ena-docs.readthedocs.io/en/latest/submit/
 | `ena.assembly_report` | NCBI assembly report of the submitted assembly (`GCA_*_assembly_report.txt`): sequences are written under their GenBank accessions (unless `ena.seqid_map` names them), and their lengths are checked against the genome |
 | `ena.locus_tag_start`, `ena.locus_tag_step`, `ena.locus_tag_digits` | numbering of the locus tags: genes in genome order from `start` in steps of `step`, zero-padded to `digits` (defaults 10, 10, 0 = as many as needed, at least 6: `PREFIX_000010`, `PREFIX_000020`, ...; a step of 10 leaves room for genes added later). The run stops if the numbers do not fit into the digits |
 
+### Sequence names
+
+ENA takes a decoupled annotation only on the sequences of an assembly that is
+in INSDC (ENA, GenBank, DDBJ), yours or someone else's. Column 1 of the GFF3
+must be the INSDC accession of each sequence, and the coordinates must be
+those of the registered sequence. The genome of the run can name its
+sequences differently; the export translates the names:
+
+| Genome of the run | ENA settings |
+| --- | --- |
+| from ENA or GenBank (GCA), headers start with the accession (`>CP001141.1 ...`) | none |
+| from NCBI RefSeq (GCF, `NC_...`, `NW_...`), or with other names (`chr1`) | `ena.assembly_report`: the `GCA_*_assembly_report.txt` of the GenBank assembly; it lists every name of a sequence and its GenBank accession |
+| own assembly | submit the assembly first, then `ena.seqid_map` from your names to the accessions ENA assigned (or `ena.assembly_report` once the assembly is at NCBI) |
+
+Sequences that were cut, joined or edited after the submission (e.g.
+fragments for a benchmark) cannot be annotated for ENA. Removing sequences
+(short contigs) is fine.
+
+With `ena.locus_tag_prefix` and neither `ena.seqid_map` nor
+`ena.assembly_report`, the run checks the sequence names of the genome before
+the first task. It stops if a name cannot be read by ENA (letters, digits and
+symbols without `.`, optionally followed by `.<version>`) or is a RefSeq
+accession (`AC_`, `NC_`, `NG_`, `NT_`, `NW_`, `NZ_`), which ENA does not
+know. All sequences are checked, as the genes are not known yet. The
+converter checks the sequences with genes again, also when a map or report is
+given.
+
+### Without a locus tag prefix yet
+
+The prefix is registered with the study at ENA, often after the annotation.
+Without `ena.locus_tag_prefix` the run is the same, without `ena/`. Once the
+prefix is known, `paludamentum ena` writes the files from the results, with
+the same converter, without Nextflow or containers:
+
+```bash
+paludamentum ena results/ --locus_tag_prefix ABCD --taxid 2850 \
+    --assembly_report GCA_000150955.2_assembly_report.txt
+```
+
+It reads `paludamentum_with_ncRNA.gff3` if the run has it, else
+`paludamentum.gff3`, and `qc/gene_support.tsv` and `qc/software_versions.tsv`.
+The genome, `translation_table` and the `ena.*` settings come from
+`results/params.yaml` (written by the launcher) unless given as options
+(`--genome`, `--translation_table`, `--seqid_map`, `--locus_tag_start`, ...;
+`paludamentum ena --help`). The output goes to `results/ena/` (`--outdir`).
+
+### What the export does
+
 The export
 
 - keeps only INSDC qualifiers (`locus_tag`, `product`, `transl_table`,
@@ -433,8 +482,8 @@ converter with gff3tools 5.5.1 and with gff3tools main (commit ad73ea2).
 Submission is done by you:
 
 1. Register the locus tag prefix with ENA.
-2. Submit the assembly first (Webin-CLI `-context genome`); the annotation
-   refers to its sequences.
+2. If the assembly is not in INSDC yet, submit it first (Webin-CLI
+   `-context genome`); the annotation refers to its sequences.
 3. Write a manifest with `ANALYSIS_TYPE DECOUPLED_ANNOTATION`, `PRIMARY_ID`
    set to the assembly's GCA accession (the `assembly_accession` line of
    `paludamentum.ena.report.txt` with `ena.assembly_report`), and `GFF3` set

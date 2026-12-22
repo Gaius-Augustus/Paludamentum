@@ -155,8 +155,15 @@ def test_fantasia_runs_the_published_image_with_its_own_embedder():
     module = module[module.index("process FANTASIA_ANNOTATE"):module.index("process FANTASIA_MERGE")]
     assert "/opt/fantasia/venv/bin/python /opt/fantasia/src/fantasia_pipeline.py" in module
     assert "MODEL_REGISTRY as R; print(R['prot_t5']['revision'])" in module
-    for var in ("HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "HF_HOME=", "unset PYTHONPATH PYTHONHOME"):
+    for var in ("HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "HF_HOME=", "unset PYTHONHOME"):
         assert var in module, var
+    # the revision check runs offline already, with the image's PYTHONPATH
+    # (the module generate_embeddings is in /opt/fantasia/src; unset, the
+    # import fails) and a writable HF_HOME (--no-home: no ~/.cache)
+    assert "unset PYTHONPATH" not in module
+    check = module.index("MODEL_REGISTRY as R")
+    for var in ("export PYTHONPATH=/opt/fantasia/src", "HF_HUB_OFFLINE=1", 'HF_HOME="\\$PWD/fantasia/hf_home"'):
+        assert module.index(var) < check, var
     assert "opt/fantasia-lite" not in module
 
 

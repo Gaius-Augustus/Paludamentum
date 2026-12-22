@@ -543,6 +543,29 @@ def test_assembly_report_with_seqid_map(tmp_path):
     assert "##sequence-region CAXYZ010000001.1 1 2000" in out
 
 
+def test_refseq_names_need_the_assembly_report(tmp_path):
+    """Paludamentum: a RefSeq accession is refused as ENA name (ENA knows only
+    INSDC accessions); the assembly report of the GenBank assembly maps it to
+    the GenBank accession."""
+    res, _, _ = run(tmp_path, SIMPLE.format(sid="NC_011669.1"), simple_genome("NC_011669.1"),
+                    check=False)
+    assert res.returncode != 0 and "'NC_011669.1' is a RefSeq accession" in res.stderr
+    m = tmp_path / "map.tsv"
+    m.write_text("X1\tNW_000001.1\n")
+    res, _, _ = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                    "--seqid-map", str(m), check=False)
+    assert res.returncode != 0 and "'NW_000001.1' is a RefSeq accession" in res.stderr
+    p = tmp_path / "GCA_refseq_assembly_report.txt"
+    p.write_text("# GenBank assembly accession: GCA_000150955.2\n"
+                 "# Sequence-Name\tSequence-Role\tAssigned-Molecule\tAssigned-Molecule-Location/Type\t"
+                 "GenBank-Accn\tRelationship\tRefSeq-Accn\tAssembly-Unit\tSequence-Length\tUCSC-style-name\n"
+                 "1\tassembled-molecule\t1\tChromosome\tCP001141.1\t=\tNC_011669.1\tPrimary Assembly\t2000\tna\n")
+    _, out, _ = run(tmp_path, SIMPLE.format(sid="NC_011669.1"), simple_genome("NC_011669.1"),
+                    "--assembly-report", str(p))
+    assert "##sequence-region CP001141.1 1 2000" in out
+    assert all(x[0] == "CP001141.1" for x in rows(out))
+
+
 def test_assembly_report_length_mismatch_and_missing(tmp_path):
     rep_file = assembly_report(tmp_path, [("X1", "CAXYZ010000001.1", 1999)])
     res, _, _ = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),

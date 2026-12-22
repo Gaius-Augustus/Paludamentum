@@ -48,9 +48,16 @@ process FANTASIA_ANNOTATE {
   def probe = device == 'cuda' ? 'fantasia_gpu_check.sh' : 'echo "fantasia.device = cpu: ProtT5 on the CPU" >&2'
   """
   ${probe}
-  # as FANTASIA-Lite's scripts/fantasia-hpc: no Python settings of the host
-  unset PYTHONPATH PYTHONHOME
-  export PYTHONNOUSERSITE=1
+  # no Python settings of the host (as FANTASIA-Lite's scripts/fantasia-hpc);
+  # the image's own PYTHONPATH, /opt/fantasia/src, is needed for the
+  # revision check (unset, generate_embeddings is not found)
+  unset PYTHONHOME
+  export PYTHONPATH=/opt/fantasia/src PYTHONNOUSERSITE=1
+  # offline from the start, and a writable HF_HOME for the revision check
+  # below (the home directory is not writable under --contain); the cache
+  # becomes HF_HOME before FANTASIA-Lite starts
+  mkdir -p fantasia/tmp fantasia/hf_home
+  export HF_HOME="\$PWD/fantasia/hf_home" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
   # The image (FANTASIA-Lite >= 1.1, code in /opt/fantasia/src) pins the
   # ProtT5 revision it loads; read it from the image, so that the check
   # stays right for later images. The run is offline, so the cache must
@@ -75,7 +82,6 @@ process FANTASIA_ANNOTATE {
   echo "ProtT5 snapshot: \$snapshot" >&2
   lookup=\$(readlink -f ${lookup_dir})
   filter_proteins.py --in ${proteins} --out proteins.fa --strip-stop
-  mkdir -p fantasia/tmp
   # the model cache as HF_HOME, offline
   export HF_HOME="\$hub" HF_HUB_CACHE="\$hub" HF_HUB_OFFLINE=1 \\
       TRANSFORMERS_OFFLINE=1 FANTASIA_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \\
@@ -104,7 +110,7 @@ process FANTASIA_ANNOTATE {
       --failure-report fantasia/failed_sequences.csv \\
       ${extra} \\
       proteins.fa
-  rm -rf fantasia/tmp fantasia/query_embeddings.npz
+  rm -rf fantasia/tmp fantasia/hf_home fantasia/query_embeddings.npz
   """
 
   stub:
