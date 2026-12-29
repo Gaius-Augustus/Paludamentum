@@ -614,6 +614,7 @@ Running without containers, and other setups for experts, are described in
 | [docs/combined_flow.md](docs/combined_flow.md) | the evidence and integration steps in technical detail: tools, options, `combine_genesets.py`, selection models, clade table |
 | [docs/drusilla_flow.md](docs/drusilla_flow.md) | Drusilla as one of the two ORF callers: ORFs on all StringTie transcripts, optional transcript filter, parameters |
 | [docs/postprocessing.md](docs/postprocessing.md) | post-processing and quality control: sanity filter, UTRs, GFF3 contract, completeness, ncRNA, GO terms, report |
+| [docs/ena_submission.md](docs/ena_submission.md) | submitting annotations to ENA step by step, for one genome or many, with scripts |
 | [docs/containers.md](docs/containers.md) | container images and how they are pinned |
 | [docs/hpc.md](docs/hpc.md) | Nextflow config for your cluster, process labels |
 | [docs/advanced_setup.md](docs/advanced_setup.md) | for experts: running without containers, location of the checkout |
