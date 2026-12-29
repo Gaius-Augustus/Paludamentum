@@ -479,7 +479,8 @@ counts; `ena/paludamentum.ena.ids.tsv` maps the gene and transcript IDs of
 `paludamentum.gff3` to the locus tags. BRAKER4 checked the output of its
 converter with gff3tools 5.5.1 and with gff3tools main (commit ad73ea2).
 
-Submission is done by you:
+Submission is done by you. [ena_submission.md](ena_submission.md) is a
+step-by-step guide with scripts for many genomes. In short:
 
 1. Register the locus tag prefix with ENA.
 2. If the assembly is not in INSDC yet, submit it first (Webin-CLI
@@ -487,9 +488,16 @@ Submission is done by you:
 3. Write a manifest with `ANALYSIS_TYPE DECOUPLED_ANNOTATION`, `PRIMARY_ID`
    set to the assembly's GCA accession (the `assembly_accession` line of
    `paludamentum.ena.report.txt` with `ena.assembly_report`), and `GFF3` set
-   to `paludamentum.ena.gff3`.
+   to `paludamentum.ena.gff3.gz` (compress the file first, Webin-CLI rejects a
+   plain `.gff3`).
+   Write species, assembly and Paludamentum version into `DESCRIPTION`,
+   Webin-CLI has no field for the species.
 4. Run `webin-cli -context annotation` with `-validate` first, then with
    `-submit`.
+5. Once the annotation is public,
+   [add the species](ena_submission.md#6-add-the-species): link the sample of the
+   assembly and put the species name into the title. Without this step ENA shows
+   neither scientific name nor taxonomy ID.
 
 `bin/gff3_to_ena.py` needs only the Python standard library and also
 converts GFF3 files of other pipelines: it keeps their `product`, `note`,

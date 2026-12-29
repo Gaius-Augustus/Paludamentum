@@ -60,7 +60,9 @@ Three things to know about RefSeq assemblies:
   `# GenBank assembly accession` of the assembly report.
 - **A GCA and a GCF assembly can be the same GenBank assembly.** If you
   annotated both, both annotations have the same `PRIMARY_ID`. ENA's
-  documentation does not say whether it accepts that, so ask the helpdesk.
+  documentation does not mention this case. ENA accepted and published both of
+  ours as separate analyses. Give them different `NAME`s, and name the annotated
+  assembly (GCA or GCF) in the description.
 
 ## 3. Convert the GFF3
 
@@ -113,11 +115,18 @@ STUDY	PRJEBxxxxxx
 ANALYSIS_TYPE	DECOUPLED_ANNOTATION
 PRIMARY_ID	GCA_000242695.1
 GFF3	paludamentum.ena.gff3.gz
-DESCRIPTION	Paludamentum gene annotation of Lepisosteus oculatus
+DESCRIPTION	Paludamentum v0.7.1 gene annotation of Lepisosteus oculatus (GCF_000242695.1)
 ```
 
-`NAME` must be unique for each submission. `PRIMARY_ID` is always a GCA
-accession, the `assembly_accession` in the report of the converter.
+- `NAME` must be unique for each submission.
+- `PRIMARY_ID` is always a GCA accession, the `assembly_accession` in the report
+  of the converter.
+- `DESCRIPTION` is optional for ENA, but **always write the species, the
+  assembly and the Paludamentum version into it**. It is shown at the top of the
+  public page. Webin-CLI has no field for the species, and it makes the title
+  from `NAME`, so without the description the page does not say which organism
+  was annotated. [Section 6](#6-add-the-species) adds the rest after the
+  submission.
 
 ## 5. Validate and submit
 
@@ -141,7 +150,109 @@ $W -submit       # the real submission
   the same files worked. With several annotations, submit one or two first.
 - The result is an analysis accession (`ERZ...`). It confirms that ENA has
   received the file, and processing follows afterwards. ENA asks to allow up to
-  48 hours until data are visible in a public study.
+  48 hours until data are visible in a public study. Ours were public within a
+  day.
+
+## 6. Add the species
+
+**After a submission with Webin-CLI, ENA shows neither the scientific name nor
+the taxonomy ID of the annotated genome.** ENA takes both from a linked sample,
+and the manifest for annotations has no field for a sample. The `##species` line
+in the GFF3 does not help. In December 2026 the fields were empty for all
+247 decoupled annotations we found at ENA, 19 of them not from this study.
+
+Once the annotation is public, change its entry: link the BioSample of the
+assembly (it is in the assembly report) and put the species into the title. The
+annotation file stays as it is, and the `ERZ` accession too. `add_species.py`
+does this for one or many annotations. It needs
+
+- `assemblies.tsv`, the table described under [Many assemblies](#many-assemblies)
+  (one line for one genome; only the columns assembly and species are used),
+- `accessions.tsv` with assembly and `ERZ` accession, separated by a tab
+  (`ena_submit.sh` below writes it),
+- the assembly reports as `reports/<assembly>.txt`.
+
+```python
+"""add_species.py <assembly>... : link the sample of the assembly, species in the title"""
+import base64, os, re, sys, urllib.error, urllib.request, uuid
+import xml.etree.ElementTree as ET
+
+WEBIN = "Webin-XXXXX"
+ENA = "https://www.ebi.ac.uk/ena/submit/drop-box"
+MODIFY = "<SUBMISSION><ACTIONS><ACTION><MODIFY/></ACTION></ACTIONS></SUBMISSION>"
+password = open(os.path.expanduser("~/.webin_pw")).readline().rstrip("\r\n")
+login = "Basic " + base64.b64encode(f"{WEBIN}:{password}".encode()).decode()
+
+def table(path):
+    return [line.rstrip("\r\n").split("\t") for line in open(path) if line.strip()]
+
+def call(path, body=None, ctype="text/xml"):
+    request = urllib.request.Request(f"{ENA}/{path}", body, {
+        "Authorization": login, "Accept": "application/xml", "Content-Type": ctype})
+    try:
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            return answer.read().decode()
+    except urllib.error.HTTPError as error:
+        sys.exit(f"HTTP {error.code}: {error.read().decode(errors='replace')[:500]}")
+
+def modify(old, title, sample):
+    new = ET.Element("ANALYSIS", accession=old.get("accession"), alias=old.get("alias"))
+    ET.SubElement(new, "TITLE").text = title
+    ET.SubElement(new, "DESCRIPTION").text = old.findtext("DESCRIPTION")
+    ET.SubElement(new, "STUDY_REF", accession=old.find("STUDY_REF").get("accession"))
+    if sample:
+        ET.SubElement(new, "SAMPLE_REF", accession=sample)
+    new.extend([old.find("ANALYSIS_TYPE"), old.find("FILES")])
+    xml = "<ANALYSIS_SET>" + ET.tostring(new, encoding="unicode") + "</ANALYSIS_SET>"
+    limit = uuid.uuid4().hex
+    body = "".join(f'--{limit}\r\nContent-Disposition: form-data; name="{name}"; '
+                   f'filename="{name}.xml"\r\nContent-Type: text/xml\r\n\r\n{part}\r\n'
+                   for name, part in (("SUBMISSION", MODIFY), ("ANALYSIS", xml)))
+    receipt = call("submit/", (body + f"--{limit}--\r\n").encode(),
+                   f"multipart/form-data; boundary={limit}")
+    errors = re.findall(r"<ERROR>(.*?)</ERROR>", receipt, re.S)
+    return re.search(r'<RECEIPT[^>]*success="true"', receipt) is not None, errors or [receipt[:500]]
+
+species = {row[1]: row[3] for row in table("assemblies.tsv")}
+erz = {row[0]: row[1] for row in table("accessions.tsv")}
+for assembly in sys.argv[1:]:
+    if species[assembly] in ("", "NA"):
+        sys.exit(f"{assembly}: no species name in assemblies.tsv")
+    found = re.search(r"^# *BioSample: *(SAM\w+)", open(f"reports/{assembly}.txt").read(), re.M)
+    sample = found[1] if found else None
+    old = ET.fromstring(call(f"analyses/{erz[assembly]}")).find("ANALYSIS")
+    title = f"Paludamentum annotation of {species[assembly]} ({assembly})"
+    ok, errors = modify(old, title, sample)
+    if not ok and sample and all(e.strip().startswith("Sample:") for e in errors):
+        print(f"{assembly}: ENA refuses {sample}: {' | '.join(errors)}")
+        sample = None
+        ok, errors = modify(old, title, sample)
+    if not ok:
+        sys.exit(f"{assembly}: FAILED: {' | '.join(errors)}")
+    print(f"{assembly}: updated" + ("" if sample else ", title only"), flush=True)
+```
+
+```bash
+python3 add_species.py GCF_000242695.1             # try one first
+python3 add_species.py $(cut -f1 accessions.tsv)
+```
+
+- **Look at the page of the first one** before you change the others. Title and
+  description change within minutes. The table with the columns *Tax Id* and
+  *Scientific Name* comes from a separate index that is updated later. When this
+  was written (29 December 2026, the day of our update), these columns were
+  still empty for our entries, so we cannot say yet whether the sample link
+  fills them.
+- **ENA checks the linked sample against its current rules**, also if it belongs
+  to somebody else. Older samples can lack attributes that are mandatory now,
+  such as the collection date. The script then changes only the title.
+- **A few samples are not at ENA at all** (2 of 174 in our case). If ENA
+  rejects such a link with another message, the script stops. Remove the
+  `BioSample` line from the report in `reports/` and run it again for this
+  assembly.
+- Use the endpoint `drop-box/submit/` as in the script. Our attempt through the
+  queue (`webin-v2/submit/queue`), with a longer form of the XML, failed with an
+  internal error of the server (`AnalysisTypeInfo ... is null`).
 
 ## Many assemblies
 
@@ -154,6 +265,10 @@ ABCD001	GCF_000242695.1	7918	Lepisosteus oculatus	/path/to/results	/path/to/geno
 
 The columns are prefix, assembly, taxonomy ID, species, output directory of the
 run and genome. The assembly reports are in `reports/<assembly>.txt`.
+
+Check that every line has a species name. One of ours had `NA` there, and the
+public description became "gene annotation of NA". `convert.sh` below stops in
+this case.
 
 ### Add the prefixes to the study
 
@@ -224,7 +339,9 @@ genomes of up to 46 Gb, took more than 10 minutes.
 set -euo pipefail
 STUDY=PRJEBxxxxxx
 PALUDAMENTUM=/path/to/Paludamentum
+VERSION=0.7.1    # Paludamentum version that made the gene sets
 IFS=$'\t' read -r PREFIX ACC TAXID SPECIES RESULTS GENOME < <(sed -n "${1}p" assemblies.tsv)
+case $SPECIES in ""|NA) echo "$ACC: no species name in assemblies.tsv" >&2; exit 1 ;; esac
 OUT=out/$ACC
 mkdir -p "$OUT"; rm -f "$OUT/done"
 
@@ -246,7 +363,7 @@ GCA=$(awk '$1 == "assembly_accession" {print $2}' "$OUT/$ACC.report.txt")
     printf 'ANALYSIS_TYPE\tDECOUPLED_ANNOTATION\n'
     printf 'PRIMARY_ID\t%s\n' "$GCA"
     printf 'GFF3\t%s.ena.gff3.gz\n' "$ACC"
-    printf 'DESCRIPTION\tPaludamentum gene annotation of %s (%s)\n' "$SPECIES" "$ACC"
+    printf 'DESCRIPTION\tPaludamentum v%s gene annotation of %s (%s)\n' "$VERSION" "$SPECIES" "$ACC"
 } > "$OUT/manifest.txt"
 touch "$OUT/done"
 ```
@@ -301,6 +418,9 @@ bash ena_submit.sh validate $(cut -f2 assemblies.tsv)
 bash ena_submit.sh submit $(cut -f2 assemblies.tsv | head -2)   # a pilot first
 ```
 
+When the pilot is public, [add the species](#6-add-the-species) to it and look
+at its page. Then submit the others and do the same for them.
+
 ## Problems we ran into
 
 | Message or symptom | Cause and solution |
@@ -310,5 +430,8 @@ bash ena_submit.sh submit $(cut -f2 assemblies.tsv | head -2)   # a pilot first
 | `sequence name ... is a RefSeq accession` (converter) | give `--assembly_report` |
 | `An undetermined error occurred` (HTTP 500) with `-submit -test` | test server, see [section 5](#5-validate-and-submit) |
 | HTML error page instead of a receipt when adding prefixes | the request took too long, use the [queue](#add-the-prefixes-to-the-study) |
+| scientific name and taxonomy ID are missing on the ENA page | Webin-CLI cannot give them, see [section 6](#6-add-the-species) |
+| `Sample: ...; must have required property ...` when adding the species | the sample of the assembly lacks attributes that ENA requires now, see [section 6](#6-add-the-species) |
+| `AnalysisTypeInfo ... is null` when changing an annotation | use `drop-box/submit/` instead of the queue, see [section 6](#6-add-the-species) |
 | the study is public too early | the release date has passed. Only ENA's helpdesk can suppress it temporarily |
 | the `ERZ` accession is not found in the ENA Browser | processing and indexing are not finished, allow up to 48 hours |
